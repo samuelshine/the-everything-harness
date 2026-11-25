@@ -1,5 +1,31 @@
 # Extensions: output styles, hooks, MCP, skills and plugins
 
+## Installing from GitHub
+`teh install` takes one source and works out what is in it: a plugin, a plugin marketplace, skills, or an MCP server definition. It shows what it will install (every hook command and server command included, and the files of any skill that carries scripts) and asks first. With `--yes` it goes ahead; with no terminal and no `--yes` it prints and installs nothing.
+```
+teh install owner/repo                 # whatever the repo holds
+teh install owner/repo/skills/human    # one folder inside it
+teh install owner/repo#v1.2            # a branch, tag or commit
+teh plugin marketplace add owner/market && teh plugin install fmt
+teh mcp add files -- npx -y @modelcontextprotocol/server-filesystem .
+```
+- **Sources:** `owner/repo`, `owner/repo/sub/path`, either with `#ref`, `github:owner/repo`, a `github.com` URL (`…/tree/<ref>/<path>` too), any git URL, or a folder (a path that exists wins over `owner/repo`).
+- **How it is fetched:** `git clone --depth 1`, with your own git setup, so private repos work and no GitHub token is involved. Set `TEH_GITHUB_BASE` to clone `owner/repo` from somewhere other than `https://github.com/`.
+- **What it recognises, in order:** a plugin (`.claude-plugin/plugin.json`), a marketplace (`.claude-plugin/marketplace.json`; pick one at the prompt, or use `name@owner/repo` or `--all` when there is no terminal), skills (folders with a `SKILL.md`, at the path, in its `skills/` folder, or up to three levels down), an MCP server definition (`.mcp.json` or `mcp.json` with `mcpServers`). If it finds none, it says what it looked for.
+- **Where it goes:** plugins to `~/.teh/plugins/`; skills to `~/.teh/skills/`, or `.teh/skills/` with `--project`; MCP servers to `~/.teh/mcp.json`, or the project's `.mcp.json` with `--project` (which still needs `teh trust`). teh records the source, ref and commit so `teh plugin update` and `teh skill update` can fetch it again.
+- **MCP from a repo:** this adds the repo's `mcpServers` entries to your config, but not the repo's files. Most servers are better added as an `npx` or `uvx` command with `teh mcp add` (below).
+
+### Bringing your skills from another tool
+`teh` no longer reads another tool's home folder (`~/.claude/` and the like) by itself. To bring your skills and commands over, ask:
+```
+teh skill import --list                # what each tool has: skills, commands, agents
+teh skill import claude-code codex     # copy those
+teh skill install owner/repo           # or install from GitHub instead
+```
+- **Tools:** `claude-code`, `codex`, `opencode`, `kilo-code`, `gemini-cli`, `cursor`, and `agents` (the cross-tool `~/.agents/skills`). Where a tool has a setting for its folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`), it is honoured. `--all` takes every tool; with no names and no terminal you must name tools or pass `--all`.
+- **What is read:** only skill folders, command files and agent files. Never credentials, settings, sessions or history in those folders.
+- **What happens:** skills go to `~/.teh/skills/`, commands (Codex prompts, Gemini's TOML commands converted to Markdown, Kilo workflows, and so on) to `~/.teh/commands/`. Scripts inside skills are listed before you agree. A name you already have is skipped and reported; `--force` replaces it. `--link` makes symlinks instead of copies, so edits in the other tool show up. `teh skill update` copies again from the original. Agents are counted but not imported, since `teh` does not run them yet.
+
 ## Output styles
 Output styles change how `teh` works and replies for a whole session. Pick one with `--output-style <name>`, or set `"outputStyle"` in settings:
 - `explanatory` adds short "Insight" notes on why the code is shaped the way it is;
@@ -33,6 +59,7 @@ MCP servers add tools from outside `teh` (GitHub, a browser, a database). Config
 ```json
 {"mcpServers": {"github": {"type": "http", "url": "https://api.githubcopilot.com/mcp/", "headers": {"Authorization": "Bearer ${GITHUB_TOKEN}"}}}}
 ```
+- **Adding:** `teh mcp add [--scope user|project] [-e KEY=VALUE]… [-H "Name: value"]… <name> <command-or-url> [-- args…]` writes the config for you: `teh mcp add files -- npx -y @modelcontextprotocol/server-filesystem .` (stdio), `teh mcp add web https://mcp.example.com/mcp -H "Authorization: Bearer $TOKEN"` (HTTP, chosen by the URL), `teh mcp add-json <name> '<json>'`, and `teh mcp remove <name> [--scope]`. The user scope is `~/.teh/mcp.json` (kept owner-only), the project scope is `.mcp.json`. An existing name needs `--force`. Prefer `${VAR}` over a pasted token in a project file.
 - **Transports:** stdio servers (`"command"`, `"args"`, `"env"`) and streamable HTTP servers (`"type": "http"`).
 - **Signing in:** for a server that uses OAuth, run `teh mcp login <server>`. teh finds the server's sign-in page, registers itself, and opens your browser; tokens are kept in your keychain and refreshed. `teh mcp logout <server>` forgets them. For a server without self-registration, add `"oauth": {"clientId": "…"}` to its config. A static `"headers": {"Authorization": …}` still works.
 - **Tool names:** each tool is named `mcp__<server>__<tool>`, so Claude Code permission rules carry over.
@@ -47,8 +74,9 @@ MCP servers add tools from outside `teh` (GitHub, a browser, a database). Config
 - **Checking:** `teh mcp` starts each server and lists its tools, resources and prompts.
 
 ## Skills and commands
-**Skills and commands** (ADR-0015). `teh` reads skills in the Agent Skills format and Claude Code's commands, so the ones you already have work as they are. It looks in `~/.teh/`, `~/.claude/`, and the project's `.teh/`, `.agents/` and `.claude/` folders; your own copy wins over a project's.
+**Skills and commands** (ADR-0015). `teh` reads skills in the Agent Skills format and Claude Code's commands, so the ones you already have work as they are. It looks in `~/.teh/` and the project's `.teh/`, `.agents/` and `.claude/` folders; your own copy wins over a project's. Skills from another tool's home folder are not read unless you import them (`teh skill import`, above).
 - `teh skills` lists them.
+- `teh skill install <source>` installs skills from GitHub or a folder (above); `teh skill list` shows where each came from, `teh skill update [name|--all]` fetches them again (asking only if a script is new or changed), and `teh skill remove <name>` deletes one `teh` installed. `--force` replaces a skill `teh` did not install; `--project` uses the project's `.teh/skills/`.
 - `teh -p "/human tidy README.md"` runs one by name.
 - The model also sees each skill's name and description, and loads a skill with the `Skill` tool when a request fits, for example "make this sound less like AI wrote it".
 - `--skill-router embed` (or `TEH_SKILL_ROUTER=embed`) has a local embedding model (`nomic-embed-text`) suggest a skill before the model starts. `embed+confirm` also asks a small model, set with `TEH_SKILL_ROUTER_MODEL=ollama:qwen2.5:0.5b`, to check the suggestion. Both are off by default; see [evals/skill-routing](evals/skill-routing/README.md) for when they help.
@@ -66,9 +94,11 @@ my-plugin/
 ```
 Only `name` is required in the manifest. `commands`, `agents`, `skills`, `hooks` and `mcpServers` can add more paths (relative to the plugin, written inline for the last two).
 
-- **Install:** `teh plugin install <source>`, where the source is a folder, a git URL (`https://…`, `ssh://…`, `git@host:path`, `file://…`), or `name@marketplace`. A marketplace is a folder or git repo with `.claude-plugin/marketplace.json` (`{"plugins": [{"name": "fmt", "source": "./plugins/fmt"}]}`); an entry's source can also be `{"source": "github", "repo": "owner/repo"}` or `{"source": "url", "url": "…"}`. teh copies the plugin to `~/.teh/plugins/<name>/` and records it in `~/.teh/plugins/installed.json`. Installing the same name again updates it.
+- **Install:** `teh plugin install <source>` (or `teh install`), where the source is `owner/repo[/path][#ref]`, a folder, a git URL, a bare plugin name from a marketplace you added, or `name@marketplace` (a marketplace can be a folder, a repo, or an added name). A marketplace is a folder or git repo with `.claude-plugin/marketplace.json` (`{"name": "m", "plugins": [{"name": "fmt", "source": "./plugins/fmt"}]}`); an entry's source can also be `{"source": "github", "repo": "owner/repo"}` or `{"source": "url", "url": "…"}`. teh copies the plugin to `~/.teh/plugins/<name>/` and records it in `~/.teh/plugins/installed.json`.
+- **Marketplaces:** `teh plugin marketplace add <source>` keeps a copy of one; `list`, `update [name]` and `remove <name>` manage them. After that `teh plugin install fmt` finds `fmt` by name. If two marketplaces have it, `teh` asks you to write `fmt@<marketplace>`.
+- **Update:** `teh plugin update [name|--all]` fetches the plugin again from where it came from, shows what changed (commands, skills, hooks, MCP servers, and the commit), and asks again only if a hook command or MCP server command is new. The same commit is "up to date"; a `#ref` pin stays on its ref.
 - **Trust:** a plugin is code. Before installing, teh lists its commands, skills, hook commands and MCP server commands, and installs only if you say yes (or pass `--yes`). Without a terminal and without `--yes` it prints the list and installs nothing. After that, its hooks and MCP servers run like your own: no `teh trust` step, your full rights. Read the scripts the listed commands call before you agree.
 - **Manage:** `teh plugin list`, `disable <name>` (keeps the files, stops loading them), `enable <name>`, `remove <name>`.
 - **Names:** a plugin's command or skill is `/plugin:name`, and also `/name` when nothing of yours already has that name. Your own `~/.teh/` ones come first, then plugins, then the project's, so a repo cannot take over a plugin's command. `teh skills`, `teh hooks` and `teh mcp` show which plugin each item came from.
 - **Plugin folder:** `${CLAUDE_PLUGIN_ROOT}` (or `${TEH_PLUGIN_ROOT}`) in a hook command or an MCP server's command, arguments, environment or URL becomes the plugin's folder. Both are also set as environment variables for hook commands and stdio servers.
-- **Not yet:** update checks and `teh plugin update` (install again from the same source), adding a marketplace once and installing by bare name, version pinning, and plugins named in a repo's own settings. See ADR-0026.
+- **Not yet:** automatic update checks, and plugins named in a repo's own settings. See ADR-0026.

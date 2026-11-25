@@ -35,9 +35,15 @@ For choosing a skill automatically:
 | Agent | `<dir>/agents/<name>.md` | when delegated | the main model; specified by ADR-0007 |
 
 **Where they are found.** User level first, then project level. On a name clash the user-level file wins, as in Claude Code, and a repo cannot shadow a user's skill.
-- User: `~/.teh/`, then `~/.claude/` (compatibility).
+- User: `~/.teh/` only. *Amended 2026-11-25:* teh used to read `~/.claude/` too; it no longer reads another tool's home folder on its own (ADR-0009). `teh skill import` copies them in when the user asks.
 - Project: `.teh/`, `.agents/` (skills only, per the spec), `.claude/`. Searched from the project root.
-- Plugins later (ADR backlog).
+- Plugins sit between the two (ADR-0026).
+
+**Installing, and importing from other tools (2026-11-25).**
+- `teh skill install <source>` (and `teh install <source>`, which also handles plugins and MCP servers) fetches a repo with `git clone --depth 1`, so private repos use the person's own git credentials. The source is `owner/repo`, `owner/repo/sub/path`, `…#ref`, a git URL or a folder (one parser, in core). Skills are the folders holding a `SKILL.md`: at the path, in its `skills/` folder, or up to three levels down. Each is copied to `~/.teh/skills/<name>/` (or `.teh/skills/` with `--project`) and recorded in `installed.json` beside them: source URL, ref, folder, installed commit and a content hash.
+- Trust: a skill is instructions plus any scripts it carries. Before copying, teh lists each skill, the scripts in it (by extension, executable bit, or a `scripts/` or `bin/` folder) and its `allowed-tools`, and installs on a yes or `--yes`; with no terminal and no `--yes` it prints and installs nothing (exit 2). Symlinks that leave the skill folder are not copied. A skill folder teh did not install is never overwritten without `--force`.
+- `teh skill update [name|--all]` fetches again and replaces the copy; it asks again only when a script is new or changed. `teh skill list` shows where each came from; `teh skill remove <name>` deletes a skill teh installed.
+- `teh skill import [tool…] [--all] [--list] [--link]` is the opt-in way to bring skills and commands from Claude Code, Codex, OpenCode, Kilo Code, Gemini CLI, Cursor and the cross-tool `~/.agents/skills`. The locations are one table in core (`harnesses.ts`) with the tool's own environment override where it has one. Skills and commands are copied (or symlinked with `--link`) into `~/.teh/skills/` and `~/.teh/commands/`, recorded as `import:<tool>`, and `teh skill update` copies them again from the original. Gemini's TOML commands are converted (`prompt` becomes the body, `description` the frontmatter, `{{args}}` becomes `$ARGUMENTS`). Agents are counted but not imported, since teh does not run them yet. The import reads only the skill folders and command and agent files in that table, never anything else in those homes (ADR-0009). Name clashes are skipped and reported unless `--force`.
 
 **Frontmatter honoured.**
 - `name`, `description` (required for skills; a command's description defaults to its first line).

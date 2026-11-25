@@ -46,6 +46,8 @@ MCP servers are also a supply chain [MCP-10]:
 
 **Trust.** Servers from a repo's `.mcp.json` start only after `teh trust`, like project allow rules and hooks. User and flag servers always start. `teh mcp` starts every server, lists its tools, and shows which servers wait for trust.
 
+**Managing servers (2026-11-25).** `teh mcp add [--scope user|project] [--transport stdio|http] [-e KEY=VALUE]… [-H "Name: value"]… <name> <command-or-url> [-- args…]`, `teh mcp add-json <name> '<json>'` and `teh mcp remove <name> [--scope]` edit teh's own files, in Claude Code's argument style: `user` is `~/.teh/mcp.json` (written owner-only, since it can hold tokens), `project` is `.mcp.json`, which still needs `teh trust` to start. A URL means HTTP, anything else stdio. An existing name is not replaced without `--force`. `teh install <owner/repo>` can also add the `mcpServers` of a repo's `.mcp.json` the same way, after showing every command and asking, but a repo's relative file paths are not copied, so most servers are better added as `npx` or `uvx` commands with `teh mcp add`.
+
 ## Consequences
 - **Existing setups work:** a Claude Code user's `.mcp.json`, and their `mcp__…` permission rules, work unchanged.
 - **Shipped since (ADR-0025):** deferred loading with `ToolSearch`; OAuth sign-in; resources and prompts; roots; `list_changed` reloading; images in results; running stdio servers in the OS sandbox (opt-in); tool-definition fingerprints with a warning on change.
