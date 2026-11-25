@@ -3,7 +3,7 @@
 // is asked, but deny rules for Read still apply. Images are left for the Read tool, which sends
 // them to models that can see.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { decide, type PermissionConfig } from "./permissions";
 
 export type MentionKind = "file" | "dir" | "image" | "missing" | "denied" | "binary";
@@ -29,6 +29,10 @@ export function findMentions(text: string, cwd: string): { token: string; path: 
   return out;
 }
 
+// Paths shown to the model and offered for completion use `/` on every platform; fs calls keep
+// the native form.
+const slashed = (p: string) => (sep === "/" ? p : p.split(sep).join("/"));
+
 const looksBinary = (buf: Buffer) => buf.subarray(0, 8000).includes(0);
 
 export function expandMentions(
@@ -39,7 +43,8 @@ export function expandMentions(
   const blocks: string[] = [];
   for (const { token, path } of findMentions(text, opts.cwd)) {
     const abs = isAbsolute(path) ? path : resolve(opts.cwd, path);
-    const shown = relative(opts.cwd, abs).startsWith("..") ? abs : relative(opts.cwd, abs) || ".";
+    const rel = relative(opts.cwd, abs);
+    const shown = rel.startsWith("..") ? abs : slashed(rel) || ".";
     if (!existsSync(abs)) {
       mentions.push({ token, path: shown, kind: "missing" });
       continue;
@@ -106,7 +111,7 @@ export function listFiles(root: string, gitFiles?: string[], limit = 5000): stri
       if (skip.has(e.name)) continue;
       const p = join(dir, e.name);
       if (e.isDirectory()) walk(p);
-      else out.push(relative(root, p));
+      else out.push(slashed(relative(root, p)));
     }
   };
   walk(root);

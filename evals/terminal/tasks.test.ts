@@ -62,17 +62,25 @@ const SOLUTIONS: Record<string, { reply?: string; apply?: (dir: string) => void 
   },
 };
 
-for (const task of TASKS) {
-  test(`${task.id}: check rejects the fixture and accepts a solution`, async () => {
-    const solution = SOLUTIONS[task.id];
-    expect(solution).toBeDefined();
-    const before = prepare(task);
-    expect(await task.check({ dir: before, reply: "", stdout: "" })).toBe(false);
-    rmSync(before, { recursive: true, force: true });
+// The shell-script task needs a POSIX userland: it runs an executable script that calls find, wc
+// and tr. Windows has no executable bit, and its own find.exe is not POSIX find, so the check
+// cannot mean the same thing there. Run the evals on macOS, Linux or WSL.
+const NEEDS_POSIX = new Set(["shell-script"]);
 
-    const dir = prepare(task);
-    solution?.apply?.(dir);
-    expect(await task.check({ dir, reply: solution?.reply ?? "", stdout: "" })).toBe(true);
-    rmSync(dir, { recursive: true, force: true });
-  });
+for (const task of TASKS) {
+  test.skipIf(process.platform === "win32" && NEEDS_POSIX.has(task.id))(
+    `${task.id}: check rejects the fixture and accepts a solution`,
+    async () => {
+      const solution = SOLUTIONS[task.id];
+      expect(solution).toBeDefined();
+      const before = prepare(task);
+      expect(await task.check({ dir: before, reply: "", stdout: "" })).toBe(false);
+      rmSync(before, { recursive: true, force: true });
+
+      const dir = prepare(task);
+      solution?.apply?.(dir);
+      expect(await task.check({ dir, reply: solution?.reply ?? "", stdout: "" })).toBe(true);
+      rmSync(dir, { recursive: true, force: true });
+    },
+  );
 }

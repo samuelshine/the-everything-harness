@@ -124,9 +124,16 @@ export class ShellRegistry {
 }
 
 // The shell runs in its own process group, so its children (a dev server under npm) stop too.
-function killTree(proc: ReturnType<typeof Bun.spawn>) {
+// Needed even for a plain `sleep`: dash does not exec the last command of `-c`, so killing
+// only the shell would leave the child holding the output pipes open. On Windows `taskkill /T`
+// stops the tree. Spawn with `detached: process.platform !== "win32"` for this to reach the group.
+export function killTree(proc: ReturnType<typeof Bun.spawn>) {
   try {
-    if (process.platform !== "win32" && proc.pid) process.kill(-proc.pid, "SIGTERM");
+    if (process.platform === "win32") {
+      if (proc.pid)
+        Bun.spawnSync(["taskkill", "/pid", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+      else proc.kill();
+    } else if (proc.pid) process.kill(-proc.pid, "SIGTERM");
     else proc.kill();
   } catch {
     proc.kill();
