@@ -21,9 +21,12 @@ teh mcp add files -- npx -y @modelcontextprotocol/server-filesystem .
 teh skill import --list                # what each tool has: skills, commands, agents
 teh skill import claude-code codex     # copy those
 teh skill install owner/repo           # or install from GitHub instead
+teh settings import claude-code --list # permission rules and hooks from ~/.claude/settings.json
+teh settings import claude-code        # show them, then ask before adding to ~/.teh/settings.json
 ```
 - **Tools:** `claude-code`, `codex`, `opencode`, `kilo-code`, `gemini-cli`, `cursor`, and `agents` (the cross-tool `~/.agents/skills`). Where a tool has a setting for its folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`), it is honoured. `--all` takes every tool; with no names and no terminal you must name tools or pass `--all`.
-- **What is read:** only skill folders, command files and agent files. Never credentials, settings, sessions or history in those folders.
+- **Settings:** `teh settings import claude-code` copies only `permissions` (allow, ask, deny, defaultMode) and `hooks` from `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`) into `~/.teh/settings.json`. It lists every rule and every hook command, url or prompt first, because hooks are code that will run, then asks (`--yes` skips the question; with no terminal and no `--yes` it changes nothing and exits 2). Rules and hooks you already have are skipped, and rules `teh` cannot read are reported. `env`, `apiKeyHelper`, `model` and every other key are never read or copied. `teh` does not load `~/.claude/settings.json` on its own.
+- **What `skill import` reads:** only skill folders, command files and agent files. Never credentials, settings, sessions or history in those folders.
 - **What happens:** skills go to `~/.teh/skills/`, commands (Codex prompts, Gemini's TOML commands converted to Markdown, Kilo workflows, and so on) to `~/.teh/commands/`. Scripts inside skills are listed before you agree. A name you already have is skipped and reported; `--force` replaces it. `--link` makes symlinks instead of copies, so edits in the other tool show up. `teh skill update` copies again from the original. Agents are counted but not imported, since `teh` does not run them yet.
 
 ## Output styles

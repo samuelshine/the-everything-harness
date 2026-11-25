@@ -9,7 +9,7 @@
 Rules apply to each part of a command: `npm test && git status` runs with only `Bash(npm test:*)` allowed, but `npm test; rm -rf ~` still asks. A command the parser can't read fully, such as one with `$(…)` or a here-doc, always asks (ADR-0003).
 
 Rules can also live in settings files, in Claude Code's format: `{"permissions": {"allow": [...], "ask": [...], "deny": [...]}}`.
-- **Where:** `~/.teh/settings.json` and `~/.claude/settings.json` for you, and `.teh/settings.json` or `.claude/settings.json` (plus `settings.local.json`) for a project.
+- **Where:** `~/.teh/settings.json` for you (`teh` does not read `~/.claude/settings.json` by itself; `teh settings import claude-code` copies its permissions and hooks in, see [extensions](extensions.md)), and `.teh/settings.json` or `.claude/settings.json` (plus `settings.local.json`) for a project.
 - **Trust:** a cloned repo's allow rules, and its skills' `allowed-tools`, are ignored until you run `teh trust` in it. Its deny and ask rules apply at once.
 - **Protected folders:** writes inside `.git`, `.teh`, `.claude` and `.agents` always ask.
 - **Checking:** `teh permissions` shows every rule in effect and where it comes from.

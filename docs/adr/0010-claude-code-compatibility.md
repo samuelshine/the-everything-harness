@@ -27,7 +27,7 @@ Option 1, within the branding rules.
    - Instructions: `CLAUDE.md` and `AGENTS.md` (both loaded, nearest directory first), plus `CLAUDE.local.md`.
    - Extensions: `.claude/skills/`, `.claude/agents/`, `.claude/commands/` and `.mcp.json`.
    - Hooks: the same event names and JSON payloads, so existing hook scripts run unchanged.
-3. **Settings:** `teh` keeps its own `.teh/settings.json` and `~/.teh/settings.json`, using the **same schema and precedence** as Claude Code settings. We do not read `.claude/settings.json` automatically, because two tools sharing one permission file would surprise users. `teh import-settings` copies it on request.
+3. **Settings:** `teh` keeps its own `.teh/settings.json` and `~/.teh/settings.json`, using the **same schema and precedence** as Claude Code settings. A project's `.claude/settings.json` and `settings.local.json` are read in place, like the other project files above (project allow rules and hooks wait for `teh trust`). Your own `~/.claude/settings.json` is **not** read: two tools sharing one personal permission file would surprise users, and that file also holds credentials and settings that mean nothing here. `teh settings import claude-code` copies only its `permissions` and `hooks` into `~/.teh/settings.json` on request, after showing each rule and hook (ADR-0009). *Amended 2026-11-25: `teh` used to read `~/.claude/settings.json` as user settings.*
 4. **Our own name everywhere in the UI** ("The Everything Harness", `teh`). Docs may say in plain text that `teh` reads Claude Code project files. We never use Claude Code or Anthropic names or logos in our product name, UI chrome or marketing imagery.
 5. **Never touch Claude Code's credentials** (ADR-0009).
 
