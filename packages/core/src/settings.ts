@@ -59,10 +59,11 @@ export type LoadedSettings = {
   problems: { path: string; message: string }[];
 };
 
-export function settingsFiles(tehHome: string, projectRoot: string, home = homedir()) {
+// teh's own user settings only. Another tool's user-level settings (~/.claude/settings.json) are
+// not read; `teh settings import` copies permissions and hooks from them on request (ADR-0009).
+export function settingsFiles(tehHome: string, projectRoot: string, _home = homedir()) {
   return [
     { scope: "user" as const, path: join(tehHome, "settings.json") },
-    { scope: "user" as const, path: join(home, ".claude", "settings.json") },
     { scope: "project" as const, path: join(projectRoot, ".teh", "settings.json") },
     { scope: "project" as const, path: join(projectRoot, ".teh", "settings.local.json") },
     { scope: "project" as const, path: join(projectRoot, ".claude", "settings.json") },
@@ -92,7 +93,7 @@ export function loadSettings(tehHome: string, projectRoot: string, home = homedi
   const seen = new Set<string>();
   for (const f of settingsFiles(tehHome, projectRoot, home)) {
     const path = resolve(f.path);
-    // When the project is the home folder, ~/.claude/settings.json is a user file only.
+    // The same file can be reached twice (a project that is the teh home folder).
     if (seen.has(path) || !existsSync(path)) continue;
     seen.add(path);
     let data: unknown;

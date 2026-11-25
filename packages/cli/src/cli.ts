@@ -82,6 +82,7 @@ import { mcpCommand, planMcp, splitDeferred, startMcp } from "./mcp";
 import { printHooks, printPermissions, runPermissions, SANDBOX_MODES, type SandboxMode, trust } from "./permissions";
 import { pluginCommand } from "./plugins";
 import { applyRewind, planRewind, rewind } from "./rewind";
+import { settingsCommand } from "./settings-import";
 
 export type Io = {
   out: (s: string) => void;
@@ -179,6 +180,9 @@ Commands:
   skill import [tool…]          Copy your skills and commands from other tools (claude-code, codex,
                                 opencode, kilo-code, gemini-cli, cursor, agents). --list shows what
                                 is there; --link links instead of copying; reads only those files
+  settings import [tool]        Copy permission rules and hooks from Claude Code's ~/.claude/settings.json
+                                into ~/.teh/settings.json. Shows each rule and hook (hooks are code), then
+                                asks (or --yes); --list only shows. Nothing else in that file is copied
   styles                        List output styles (--output-style <name>)
   hooks                         List hook commands from settings (Claude Code's "hooks" format)
   mcp                           Start the configured MCP servers and list their tools
@@ -250,6 +254,8 @@ export async function run(argv: string[], io: Io, deps: Deps = {}): Promise<numb
   if (positionals[0] === "install") return installCommand(io, positionals[1], installFlags);
   if (positionals[0] === "skill" || positionals[0] === "skills")
     return skillCommand(io, positionals.slice(1), installFlags);
+  if (positionals[0] === "settings")
+    return settingsCommand(io, positionals.slice(1), { yes: installFlags.yes, list: installFlags.list });
   if (positionals[0] === "styles") return printStyles(io);
   if (positionals[0] === "hooks") return printHooks(io, userHome(io));
   if (positionals[0] === "mcp")

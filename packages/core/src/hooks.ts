@@ -42,7 +42,7 @@ export type HookCommand =
   | { type: "prompt"; prompt: string; model?: string; timeoutSec?: number; source: string };
 
 // What identifies a hook, so the same one configured twice runs once.
-const hookKey = (h: HookCommand) =>
+export const hookKey = (h: HookCommand) =>
   h.type === "http" ? `http ${h.url}` : h.type === "prompt" ? `prompt ${h.prompt}` : `command ${h.command}`;
 export const hookName = (h: HookCommand) => {
   const n = h.type === "http" ? h.url : h.type === "prompt" ? `prompt "${h.prompt}"` : h.command;

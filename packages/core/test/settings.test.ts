@@ -10,17 +10,22 @@ const write = (path: string, data: unknown) => {
 };
 
 describe("settings files", () => {
-  test("reads user and project rules from .teh and .claude", () => {
+  test("reads user rules from ~/.teh and project rules from .teh and .claude, never ~/.claude (ADR-0009)", () => {
     const teh = tempDir();
     const home = tempDir();
     const root = tempDir();
     write(join(teh, "settings.json"), { permissions: { allow: ["Bash(npm test:*)"] } });
-    write(join(home, ".claude", "settings.json"), { permissions: { deny: ["Read(~/.ssh/**)"] } });
+    write(join(home, ".claude", "settings.json"), {
+      permissions: { deny: ["Read(~/.ssh/**)"] },
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "echo from-home-claude" }] }] },
+    });
     write(join(root, ".claude", "settings.json"), { permissions: { allow: ["Bash"], ask: ["Bash(git push:*)"] } });
     write(join(root, ".teh", "settings.local.json"), { permissions: { deny: ["Edit(*.lock)"] } });
     const s = loadSettings(teh, root, home);
     expect(s.user.allow.map((r) => r.pattern)).toEqual(["npm test:*"]);
-    expect(s.user.deny[0]).toMatchObject({ tool: "Read", pattern: "~/.ssh/**" });
+    expect(s.user.deny).toEqual([]);
+    expect(s.hooks.user).toEqual({});
+    expect(s.files.map((f) => f.path)).not.toContain(join(home, ".claude", "settings.json"));
     expect(s.project.allow).toEqual([{ tool: "Bash", source: join(root, ".claude", "settings.json") }]);
     expect(s.project.ask[0]?.pattern).toBe("git push:*");
     expect(s.project.deny[0]?.pattern).toBe("*.lock");

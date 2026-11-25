@@ -3,11 +3,14 @@
 // This is the ONE place that knows where other tools keep their things. It is the only code in
 // teh that looks inside another harness's home folder, and it reads only the folders named in the
 // table below: skill folders (SKILL.md), command files and agent files. It never opens or lists
-// anything else there (auth.json, credentials, settings.json, config.toml, sessions, history).
+// anything else there (auth.json, credentials, config.toml, sessions, history). The one other file is
+// a settings file, for `teh settings import` only, and from that only "permissions" and "hooks".
 // A missing folder is harmless, so paths marked "presence only" are the ones we could not check
 // against the tool's own docs: if they exist they are read, if not nothing happens.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { type HookConfig, hookKey, parseHooks } from "./hooks";
+import { formatRule, PERMISSION_MODES, type PermissionMode, parseRule, splitRuleList } from "./permissions";
 import { splitFrontmatter } from "./skills";
 
 export type CommandDir = { dir: string; format: "md" | "toml" };
@@ -24,6 +27,8 @@ export type Harness = {
   skills: string[];
   commands: CommandDir[];
   agents: string[];
+  // Its settings file under the folder, for `teh settings import` (permissions and hooks only).
+  settings?: string;
 };
 
 export const HARNESSES: Harness[] = [
@@ -35,6 +40,7 @@ export const HARNESSES: Harness[] = [
     skills: ["skills"],
     commands: [{ dir: "commands", format: "md" }],
     agents: ["agents"],
+    settings: "settings.json",
   },
   {
     id: "codex",
@@ -284,4 +290,109 @@ export function commandMarkdown(it: Pick<ImportItem, "path" | "format">): string
   } catch {
     return undefined;
   }
+}
+
+// --- Settings import (`teh settings import`, ADR-0009) --------------------------------------------------------------
+
+export type RuleKind = "allow" | "ask" | "deny";
+export type ImportHook = { event: string; matcher?: string; raw: Record<string, unknown>; key: string };
+export type SettingsImport = {
+  harness: Harness;
+  path: string;
+  // Rules as teh writes them, by kind. Specs teh cannot parse are in `problems`.
+  rules: Record<RuleKind, string[]>;
+  defaultMode?: PermissionMode;
+  hooks: ImportHook[];
+  // Names of keys left alone are never listed with values; only permissions.additionalDirectories is counted.
+  unsupported: string[];
+  problems: string[];
+};
+
+// The dedupe identity of a hook: event, matcher and what it runs.
+export const importHookKey = (event: string, matcher: string | undefined, key: string) =>
+  `${event}\u0000${matcher ?? ""}\u0000${key}`;
+
+// Reads ONLY "permissions" (allow, ask, deny, defaultMode) and "hooks" from the harness's settings
+// file. Every other key (env, apiKeyHelper, model, …) is dropped here and never leaves this function.
+// Returns undefined when the harness has no settings file to import or it does not exist.
+export function readSettingsImport(
+  h: Harness,
+  env: Record<string, string | undefined>,
+  home: string,
+): SettingsImport | undefined {
+  if (!h.settings) return undefined;
+  const path = join(harnessBase(h, env, home), h.settings);
+  if (!existsSync(path)) return undefined;
+  const out: SettingsImport = {
+    harness: h,
+    path,
+    rules: { allow: [], ask: [], deny: [] },
+    hooks: [],
+    unsupported: [],
+    problems: [],
+  };
+  let data: unknown;
+  try {
+    data = JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    out.problems.push(`not valid JSON: ${(e as Error).message}`);
+    return out;
+  }
+  const d = (data && typeof data === "object" ? data : {}) as { permissions?: unknown; hooks?: unknown };
+  const perms = d.permissions && typeof d.permissions === "object" ? (d.permissions as Record<string, unknown>) : {};
+  for (const kind of ["allow", "ask", "deny"] as const) {
+    const list = perms[kind];
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.some((r) => typeof r !== "string")) {
+      out.problems.push(`permissions.${kind} must be a list of strings`);
+      continue;
+    }
+    for (const spec of list as string[])
+      for (const piece of splitRuleList(spec)) {
+        const rule = parseRule(piece);
+        if (rule) out.rules[kind].push(formatRule(rule));
+        else out.problems.push(`permissions.${kind}: cannot read the rule "${piece}"; skipped`);
+      }
+  }
+  const dm = perms.defaultMode;
+  if (typeof dm === "string" && (PERMISSION_MODES as string[]).includes(dm)) out.defaultMode = dm as PermissionMode;
+  else if (dm !== undefined) out.problems.push("permissions.defaultMode is not a mode teh knows; skipped");
+  if (Array.isArray(perms.additionalDirectories) && perms.additionalDirectories.length)
+    out.unsupported.push("permissions.additionalDirectories (teh has no such setting; use --add-dir)");
+  if (d.hooks !== undefined) {
+    if (!d.hooks || typeof d.hooks !== "object" || Array.isArray(d.hooks))
+      out.problems.push("hooks must be an object keyed by event name");
+    else
+      for (const [event, groups] of Object.entries(d.hooks as Record<string, unknown>)) {
+        if (!Array.isArray(groups)) {
+          out.problems.push(`hooks.${event} must be a list of groups; skipped`);
+          continue;
+        }
+        for (const g of groups as { matcher?: unknown; hooks?: unknown }[]) {
+          if (!g || typeof g !== "object" || !Array.isArray(g.hooks)) {
+            out.problems.push(`hooks.${event}: a group has no "hooks" list; skipped`);
+            continue;
+          }
+          for (const raw of g.hooks as unknown[]) {
+            const one = parseHooks(
+              { [event]: [{ ...(g.matcher !== undefined ? { matcher: g.matcher } : {}), hooks: [raw] }] },
+              path,
+            );
+            const hook = one.config[event as keyof HookConfig]?.[0]?.hooks[0];
+            if (one.problems.length || !hook) {
+              // Events teh does not have yet are silently ignored by the parser; report the rest.
+              if (one.problems.length) out.problems.push(...one.problems.map((m) => `${m}; skipped`));
+              continue;
+            }
+            out.hooks.push({
+              event,
+              ...(typeof g.matcher === "string" && g.matcher ? { matcher: g.matcher } : {}),
+              raw: raw as Record<string, unknown>,
+              key: hookKey(hook),
+            });
+          }
+        }
+      }
+  }
+  return out;
 }
