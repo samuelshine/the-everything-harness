@@ -355,7 +355,12 @@ export function readSettingsImport(
       }
   }
   const dm = perms.defaultMode;
-  if (typeof dm === "string" && (PERMISSION_MODES as string[]).includes(dm)) out.defaultMode = dm as PermissionMode;
+  if (dm === "bypassPermissions")
+    out.unsupported.push(
+      "permissions.defaultMode bypassPermissions: must be chosen in teh itself (--permission-mode or /config)",
+    );
+  else if (typeof dm === "string" && (PERMISSION_MODES as string[]).includes(dm))
+    out.defaultMode = dm as PermissionMode;
   else if (dm !== undefined) out.problems.push("permissions.defaultMode is not a mode teh knows; skipped");
   if (Array.isArray(perms.additionalDirectories) && perms.additionalDirectories.length)
     out.unsupported.push("permissions.additionalDirectories (teh has no such setting; use --add-dir)");

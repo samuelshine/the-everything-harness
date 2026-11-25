@@ -174,4 +174,16 @@ describe("teh settings import", () => {
     expect(r.code).toBe(1);
     expect(readFileSync(join(home, ".teh", "settings.json"), "utf8")).toBe("{ nope");
   });
+
+  test("never imports defaultMode bypassPermissions", async () => {
+    const home = temp();
+    put(home, ".claude/settings.json", { permissions: { allow: ["Glob"], defaultMode: "bypassPermissions" } });
+    const r = await call(["settings", "import", "--yes"], opts(home));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(
+      "not imported: permissions.defaultMode bypassPermissions: must be chosen in teh itself (--permission-mode or /config)",
+    );
+    expect(mine(home).permissions.defaultMode).toBeUndefined();
+    expect(mine(home).permissions.allow).toEqual(["Glob"]);
+  });
 });
