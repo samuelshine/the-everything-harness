@@ -4,11 +4,9 @@ import { join } from "node:path";
 import { countHooks, HookRunner, hookName } from "../src/hooks";
 import { loadMcpConfig } from "../src/mcp/config";
 import {
-  classifySource,
   commitPlugin,
   installedPlugins,
   loadPlugins,
-  PluginError,
   parsePluginManifest,
   pluginLabel,
   preparePlugin,
@@ -97,23 +95,6 @@ describe("manifest", () => {
     expect(r.manifest?.commands).toEqual([]);
     expect(r.problems.join("\n")).toContain("must stay inside the plugin");
     expect(r.problems.join("\n")).toContain('"agents" must be a path');
-  });
-});
-
-describe("classifySource", () => {
-  test("directory, git URL, name@marketplace, or an error", () => {
-    const dir = tempDir("src-");
-    expect(classifySource(dir, "/")).toEqual({ kind: "dir", path: dir });
-    expect(classifySource("https://github.com/o/r", "/")).toEqual({ kind: "git", url: "https://github.com/o/r" });
-    expect(classifySource("git@github.com:o/r.git", "/")).toEqual({ kind: "git", url: "git@github.com:o/r.git" });
-    expect(classifySource(`fmt@${dir}`, "/")).toEqual({
-      kind: "marketplace",
-      plugin: "fmt",
-      marketplace: { kind: "dir", path: dir },
-    });
-    expect(classifySource("fmt@file:///m", "/")).toMatchObject({ kind: "marketplace", marketplace: { kind: "git" } });
-    expect(() => classifySource("nonsense", "/")).toThrow(PluginError);
-    expect(() => classifySource("fmt@/no/such/market", "/")).toThrow("no such marketplace");
   });
 });
 

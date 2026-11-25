@@ -75,6 +75,7 @@ import {
   VERSION,
 } from "@everything-harness/core";
 import { askTrust, type TerminalIo, TuiApp } from "@everything-harness/tui";
+import { installCommand, skillCommand } from "./install";
 import { clipboardImage, externalEditor, promptHistory, shellRunner, supportsHyperlinks } from "./interactive";
 import { login, logout } from "./login";
 import { mcpCommand, planMcp, splitDeferred, startMcp } from "./mcp";
@@ -107,7 +108,8 @@ export const USAGE = `Usage: teh [options] [prompt]
        teh -p [options] [prompt]
        teh models | teh login chatgpt | teh logout chatgpt
        teh rewind [point] | teh undo | teh sessions | teh checkpoints | teh restore <id>
-       teh skills | teh styles | teh hooks | teh mcp | teh plugin | teh permissions | teh trust
+       teh install <source> | teh skills | teh skill | teh styles | teh hooks | teh mcp | teh plugin
+       teh permissions | teh trust
 
 Start the interactive terminal UI (full screen), optionally with a first prompt. With -p, run
 one prompt headlessly and print the result; the prompt can also be piped on stdin.
@@ -148,7 +150,10 @@ Options:
                                 before it starts (or set TEH_SKILL_ROUTER). Uses nomic-embed-text
                                 (TEH_SKILL_ROUTER_EMBED_MODEL) and, for confirm, a small model
                                 set with TEH_SKILL_ROUTER_MODEL, e.g. ollama:qwen2.5:0.5b
-  -y, --yes                     Go ahead without asking (rewind, undo, restore, plugin install)
+  -y, --yes                     Go ahead without asking (rewind, undo, restore, install, update, import)
+  --project                     install: put skills or MCP servers in this project (.teh/skills, .mcp.json)
+  --force                       install/import/mcp add: replace something that is already there
+  --all                         install a whole marketplace, update everything, import from every tool
   -v, --version                 Print the version
   -h, --help                    Show this help
 
@@ -162,12 +167,30 @@ Commands:
       --code-only               Restore files only
       --conversation-only       Restore the conversation only
       --session <id>            Rewind another session (see \`teh sessions\`)
+  install <source>              Install from GitHub or a folder: a plugin, a marketplace, skills or an MCP
+                                server, whichever it holds. <source> is owner/repo, owner/repo/path,
+                                owner/repo#ref, a github.com or other git URL, or a folder (set
+                                TEH_GITHUB_BASE to clone owner/repo from somewhere else). Shows what
+                                it will install, including every command that would run, then asks (or --yes)
   skills                        List skills and commands; run one with teh -p "/name args"
+  skill install <source>        Install skills (folders with SKILL.md) from a repo or folder
+  skill list|update [name]|remove <name>
+                                Skills installed by teh: where from, update from the source, remove
+  skill import [tool…]          Copy your skills and commands from other tools (claude-code, codex,
+                                opencode, kilo-code, gemini-cli, cursor, agents). --list shows what
+                                is there; --link links instead of copying; reads only those files
   styles                        List output styles (--output-style <name>)
   hooks                         List hook commands from settings (Claude Code's "hooks" format)
   mcp                           Start the configured MCP servers and list their tools
-  plugin install <source>       Install a plugin (Claude Code's layout) from a folder, a git URL or
-                                name@marketplace; shows what it contains first, then asks (or --yes)
+  mcp add <name> <cmd|url>      Add an MCP server: teh mcp add [-s user|project] [-e K=V] [-H "K: v"] <name> -- npx -y <pkg>
+  mcp add-json <name> '<json>'  Add a server from its JSON; mcp remove <name> removes one
+  plugin install <source>       Install a plugin (Claude Code's layout): owner/repo[#ref], a folder, a
+                                git URL, a bare name from an added marketplace, or name@marketplace;
+                                shows what it contains first, then asks (or --yes)
+  plugin update [name|--all]    Fetch the plugin again from where it came from; asks again if a hook
+                                or MCP command is new
+  plugin marketplace add|list|update|remove
+                                Keep a list of marketplaces so plugins install by bare name
   plugin list|enable|disable|remove [name]
                                 Manage installed plugins; their skills, commands, hooks and MCP
                                 servers load like your own
@@ -215,13 +238,30 @@ export async function run(argv: string[], io: Io, deps: Deps = {}): Promise<numb
   if (positionals[0] === "checkpoints") return listCheckpoints(io);
   if (positionals[0] === "sessions" && positionals[1] === "rm") return removeSession(io, positionals[2]);
   if (positionals[0] === "sessions") return printSessions(io);
-  if (positionals[0] === "skills") return printSkills(io);
+  if (positionals[0] === "skills" && positionals.length === 1) return printSkills(io);
+  const installFlags = {
+    yes: v.yes ?? false,
+    project: v.project ?? false,
+    force: v.force ?? false,
+    all: v.all ?? false,
+    list: v.list ?? false,
+    link: v.link ?? false,
+  };
+  if (positionals[0] === "install") return installCommand(io, positionals[1], installFlags);
+  if (positionals[0] === "skill" || positionals[0] === "skills")
+    return skillCommand(io, positionals.slice(1), installFlags);
   if (positionals[0] === "styles") return printStyles(io);
   if (positionals[0] === "hooks") return printHooks(io, userHome(io));
   if (positionals[0] === "mcp")
-    return mcpCommand(io, positionals.slice(1), v["mcp-config"] ?? [], v["strict-mcp-config"] ?? false, deps.mcp);
+    return mcpCommand(io, positionals.slice(1), v["mcp-config"] ?? [], v["strict-mcp-config"] ?? false, deps.mcp, {
+      ...(v.scope ? { scope: v.scope } : {}),
+      ...(v.transport ? { transport: v.transport } : {}),
+      env: v.env ?? [],
+      header: v.header ?? [],
+      force: v.force ?? false,
+    });
   if (positionals[0] === "plugin" || positionals[0] === "plugins")
-    return pluginCommand(io, positionals.slice(1), v.yes ?? false);
+    return pluginCommand(io, positionals.slice(1), { yes: v.yes ?? false, all: v.all ?? false });
   if (positionals[0] === "trust") return trust(io, v.revoke ?? false, userHome(io));
   const sandboxMode = (v.sandbox ?? io.env.TEH_SANDBOX) as SandboxMode | undefined;
   if (sandboxMode !== undefined && !SANDBOX_MODES.includes(sandboxMode))
@@ -853,6 +893,15 @@ function parse(argv: string[]) {
       "max-turns": { type: "string" },
       days: { type: "string" },
       yes: { type: "boolean", short: "y" },
+      project: { type: "boolean" },
+      force: { type: "boolean" },
+      all: { type: "boolean" },
+      list: { type: "boolean" },
+      link: { type: "boolean" },
+      scope: { type: "string", short: "s" },
+      transport: { type: "string" },
+      env: { type: "string", short: "e", multiple: true },
+      header: { type: "string", short: "H", multiple: true },
       continue: { type: "boolean", short: "c" },
       resume: { type: "string", short: "r" },
       "code-only": { type: "boolean" },
@@ -1207,7 +1256,7 @@ function printSkills(io: Io): number {
   const { skills, problems } = loadSkills(tehHome(io.env), root, userHome(io));
   if (skills.length === 0 && problems.length === 0) {
     io.out(
-      "No skills or commands found.\nAdd one at ~/.teh/skills/<name>/SKILL.md or .claude/skills/<name>/SKILL.md (Claude Code skills work as they are).\n",
+      "No skills or commands found.\nAdd one at ~/.teh/skills/<name>/SKILL.md or .claude/skills/<name>/SKILL.md (Claude Code skills work as they are), install some with `teh skill install <owner/repo>`, or bring yours from another tool with `teh skill import --list`.\n",
     );
     return 0;
   }

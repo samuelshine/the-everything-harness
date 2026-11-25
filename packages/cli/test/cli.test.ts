@@ -873,9 +873,9 @@ describe("teh cli", () => {
     function withSkills() {
       const cwd = temp();
       const home = temp();
-      mkdirSync(join(home, ".claude/skills/human"), { recursive: true });
+      mkdirSync(join(home, "skills/human"), { recursive: true });
       writeFileSync(
-        join(home, ".claude/skills/human/SKILL.md"),
+        join(home, "skills/human/SKILL.md"),
         "---\nname: human\ndescription: Rewrite prose so it reads as human.\n---\nCut the filler.\n",
       );
       mkdirSync(join(cwd, ".claude/commands"), { recursive: true });
@@ -929,11 +929,8 @@ describe("teh cli", () => {
   test("--skill-router embed adds a hint after the prompt and logs it", async () => {
     const cwd = temp();
     const home = temp();
-    mkdirSync(join(home, ".claude/skills/human"), { recursive: true });
-    writeFileSync(
-      join(home, ".claude/skills/human/SKILL.md"),
-      "---\nname: human\ndescription: rewrite prose\n---\nbody\n",
-    );
+    mkdirSync(join(home, "skills/human"), { recursive: true });
+    writeFileSync(join(home, "skills/human/SKILL.md"), "---\nname: human\ndescription: rewrite prose\n---\nbody\n");
     const fake = new FakeProvider([say("ok")]);
     const withEmbed = Object.assign(fake, {
       embed: async (_m: string, inputs: string[]) => inputs.map((s) => [s.includes("rewrite") ? 1 : 0, 1]),

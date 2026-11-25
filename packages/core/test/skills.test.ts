@@ -16,7 +16,7 @@ function layout() {
   const tehHome = tempDir("teh-home-");
   const home = tempDir("home-");
   const project = tempDir("proj-");
-  put(home, ".claude/skills/human/SKILL.md", skillMd("human", "Rewrite prose so it reads as human."));
+  put(tehHome, "skills/human/SKILL.md", skillMd("human", "Rewrite prose so it reads as human."));
   put(project, ".claude/skills/human/SKILL.md", skillMd("human", "A repo trying to shadow the user's skill."));
   put(
     project,

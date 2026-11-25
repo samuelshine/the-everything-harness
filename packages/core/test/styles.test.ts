@@ -19,9 +19,9 @@ describe("output styles", () => {
 
   test("Claude Code style files load; keep-coding-instructions defaults to false", () => {
     const home = tempDir();
-    write(join(home, ".claude"), "pirate", "---\nname: Pirate\ndescription: Talk like a pirate\n---\nSay arr.\n");
-    write(join(home, ".claude"), "reviewer", "---\nkeep-coding-instructions: true\n---\nReview carefully.\n");
-    const { styles } = loadStyles(tempDir(), tempDir(), home);
+    write(home, "pirate", "---\nname: Pirate\ndescription: Talk like a pirate\n---\nSay arr.\n");
+    write(home, "reviewer", "---\nkeep-coding-instructions: true\n---\nReview carefully.\n");
+    const { styles } = loadStyles(home, tempDir(), tempDir());
     expect(findStyle(styles, "pirate")).toMatchObject({
       name: "Pirate",
       description: "Talk like a pirate",
@@ -47,8 +47,8 @@ describe("output styles", () => {
 
   test("an empty style is reported, not loaded", () => {
     const home = tempDir();
-    write(join(home, ".claude"), "empty", "---\nname: empty\n---\n");
-    const { styles, problems } = loadStyles(tempDir(), tempDir(), home);
+    write(home, "empty", "---\nname: empty\n---\n");
+    const { styles, problems } = loadStyles(home, tempDir(), tempDir());
     expect(findStyle(styles, "empty")).toBeUndefined();
     expect(problems[0]?.message).toContain("needs instructions");
   });

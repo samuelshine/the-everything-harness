@@ -38,24 +38,26 @@ export type SkillSet = { skills: Skill[]; problems: SkillProblem[] };
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-// Search order: user level before project level, so a repo cannot shadow a user's skill.
-export function skillRoots(tehHome: string, projectRoot: string, home = homedir()) {
+// Search order: user level before project level, so a repo cannot shadow a user's skill. The
+// user level is teh's own folder only: another harness's home folder is
+// read only when the person runs `teh skill import` (ADR-0015, ADR-0009). The project's own
+// .claude/ and .agents/ folders are the repository's files and are read.
+export function skillRoots(tehHome: string, projectRoot: string, _home = homedir()) {
   return [
     { source: "user" as const, base: tehHome, agentsDir: false },
-    { source: "user" as const, base: join(home, ".claude"), agentsDir: false },
     { source: "project" as const, base: join(projectRoot, ".teh"), agentsDir: false },
     { source: "project" as const, base: join(projectRoot, ".agents"), agentsDir: true },
     { source: "project" as const, base: join(projectRoot, ".claude"), agentsDir: false },
   ];
 }
 
-export function loadSkills(tehHome: string, projectRoot: string, home = homedir()): SkillSet {
+export function loadSkills(tehHome: string, projectRoot: string, _home = homedir()): SkillSet {
   const skills = new Map<string, Skill>();
   const problems: SkillProblem[] = [];
   const add = (s: Skill) => {
     if (!skills.has(s.name)) skills.set(s.name, s);
   };
-  const roots = skillRoots(tehHome, projectRoot, home);
+  const roots = skillRoots(tehHome, projectRoot);
   const readRoot = (root: (typeof roots)[number]) => {
     for (const dir of subdirs(join(root.base, "skills"))) {
       const file = join(dir, "SKILL.md");

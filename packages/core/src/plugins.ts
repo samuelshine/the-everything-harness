@@ -3,23 +3,25 @@
 //   <plugin>/commands/*.md  agents/*.md  skills/<name>/SKILL.md  hooks/hooks.json  .mcp.json
 // Installed copies live in <tehHome>/plugins/<name>/, recorded in <tehHome>/plugins/installed.json.
 // Nothing here reads a terminal or process globals: the environment is passed in.
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { type HookConfig, type HookGroup, hookName, mergeHooks, parseHooks } from "./hooks";
+import { entrySource, findInMarketplaces, openMarketplace, readMarketplaces } from "./marketplace";
 import { type McpServerConfig, parseMcpServers } from "./mcp/config";
+import {
+  describeSource,
+  type FetchOptions,
+  fetchSource,
+  GIT_URL,
+  type GitRunner,
+  githubBase,
+  InstallError,
+  isDir,
+  parseSource,
+  type Source,
+} from "./source";
 
-export class PluginError extends Error {}
+export class PluginError extends InstallError {}
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const PLUGIN_ROOT_VARS = ["CLAUDE_PLUGIN_ROOT", "TEH_PLUGIN_ROOT"] as const;
@@ -105,12 +107,6 @@ export function readPluginManifest(root: string): { manifest?: PluginManifest; p
   return parsePluginManifest(raw);
 }
 
-function inside(root: string, path: string): boolean {
-  const base = resolve(root);
-  const p = resolve(path);
-  return p === base || p.startsWith(base + sep);
-}
-
 // --- What a plugin contains ---------------------------------------------------------------
 
 export type PluginParts = {
@@ -120,14 +116,6 @@ export type PluginParts = {
   hookSources: { path: string; raw: unknown }[];
   mcpSources: { path: string; raw: unknown }[];
   problems: { area: "hooks" | "mcp"; path: string; message: string }[];
-};
-
-const isDir = (p: string) => {
-  try {
-    return statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
 };
 
 function markdownIn(path: string): string[] {
@@ -219,6 +207,8 @@ export function bindHooksToPlugin(config: HookConfig, root: string): HookConfig 
 export type RegistryEntry = {
   // What was given to `teh plugin install`: an absolute path, a git URL, or name@marketplace.
   source: string;
+  // The normalised place it came from (url, ref, subpath and the commit installed), for updates.
+  origin?: Source;
   installedAt: string;
   enabled: boolean;
   marketplace?: string;
@@ -238,6 +228,9 @@ export function readRegistry(tehHome: string): { plugins: Record<string, Registr
         if (!NAME.test(name) || !isObject(v) || typeof v.source !== "string") continue;
         plugins[name] = {
           source: v.source,
+          ...(isObject(v.origin) && (v.origin.kind === "git" || v.origin.kind === "local")
+            ? { origin: v.origin as Source }
+            : {}),
           installedAt: typeof v.installedAt === "string" ? v.installedAt : "",
           enabled: v.enabled !== false,
           ...(typeof v.marketplace === "string" ? { marketplace: v.marketplace } : {}),
@@ -387,50 +380,7 @@ export function summarizePlugin(root: string, manifest: PluginManifest): PluginS
 
 // --- Installing -------------------------------------------------------------------------------
 
-export type GitRunner = (
-  args: string[],
-  env: Record<string, string | undefined>,
-) => Promise<{ code: number; stderr: string }>;
-
-const runGit: GitRunner = async (args, env) => {
-  try {
-    const p = Bun.spawn(["git", ...args], {
-      env: { ...env, GIT_TERMINAL_PROMPT: "0" } as Record<string, string>,
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "pipe",
-    });
-    const [stderr, code] = await Promise.all([new Response(p.stderr as ReadableStream).text(), p.exited]);
-    return { code, stderr };
-  } catch (e) {
-    return { code: -1, stderr: `could not run git: ${(e as Error).message}` };
-  }
-};
-
-export type PluginSource =
-  | { kind: "dir"; path: string }
-  | { kind: "git"; url: string }
-  | { kind: "marketplace"; plugin: string; marketplace: PluginSource & { kind: "dir" | "git" } };
-
-const GIT_URL = /^(?:https?:\/\/|ssh:\/\/|git:\/\/|file:\/\/|git@[^:\s]+:)/;
-
-// A directory, a git URL, or name@marketplace (the marketplace is itself a directory or git URL).
-export function classifySource(spec: string, cwd: string): PluginSource {
-  const asLocation = (s: string): (PluginSource & { kind: "dir" | "git" }) | undefined =>
-    isDir(resolve(cwd, s))
-      ? { kind: "dir", path: resolve(cwd, s) }
-      : GIT_URL.test(s)
-        ? { kind: "git", url: s }
-        : undefined;
-  const direct = asLocation(spec);
-  if (direct) return direct;
-  const m = spec.match(/^([a-z0-9][a-z0-9-]*)@(.+)$/);
-  const marketplace = m?.[2] ? asLocation(m[2]) : undefined;
-  if (m?.[1] && marketplace) return { kind: "marketplace", plugin: m[1], marketplace };
-  throw new PluginError(
-    `${spec} is not a directory, a git URL, or <plugin>@<marketplace folder or git URL>${m ? ` (no such marketplace: ${m[2]})` : ""}`,
-  );
-}
+export type { GitRunner };
 
 export type InstallOptions = {
   tehHome: string;
@@ -438,141 +388,146 @@ export type InstallOptions = {
   env: Record<string, string | undefined>;
   // For tests; the default runs `git`.
   git?: GitRunner;
+  // Where staging folders go. Defaults to <tehHome>/plugins, so the final move stays on one filesystem.
+  stagingParent?: string;
 };
 
 export type PreparedPlugin = {
   name: string;
   manifest: PluginManifest;
   summary: PluginSummary;
-  // The staging folder, moved into place by commitPlugin or removed by discard.
+  // The staged plugin folder, moved into place by commitPlugin or removed by discard.
   root: string;
+  // The whole staging folder; root may be a folder inside it.
+  stagingRoot: string;
   source: string;
+  // Where the plugin itself lives, with the commit SHA when known.
+  origin: Source;
   marketplace?: string;
   discard(): void;
 };
 
-const describeSource = (s: PluginSource): string =>
-  s.kind === "dir" ? s.path : s.kind === "git" ? s.url : `${s.plugin}@${describeSource(s.marketplace)}`;
+const fetchOptions = (o: InstallOptions): FetchOptions => ({
+  stagingParent: o.stagingParent ?? pluginsDir(o.tehHome),
+  env: o.env,
+  ...(o.git ? { git: o.git } : {}),
+});
 
-function newStaging(tehHome: string): string {
-  mkdirSync(pluginsDir(tehHome), { recursive: true });
-  return mkdtempSync(join(pluginsDir(tehHome), ".staging-"));
-}
+const parseOptions = (o: InstallOptions) => ({
+  cwd: o.cwd,
+  ...(o.env.HOME || o.env.USERPROFILE ? { home: (o.env.HOME || o.env.USERPROFILE) as string } : {}),
+  githubBase: githubBase(o.env),
+});
 
-// Puts the source's files in a fresh staging folder under the plugins directory (so the final
-// move stays on one filesystem). The caller owns the folder.
-async function stage(src: PluginSource & { kind: "dir" | "git" }, opts: InstallOptions): Promise<string> {
-  const dest = newStaging(opts.tehHome);
-  try {
-    if (src.kind === "dir") {
-      cpSync(src.path, dest, { recursive: true, filter: (p) => !/(^|[\\/])\.git$/.test(p) });
-    } else {
-      const r = await (opts.git ?? runGit)(["clone", "--depth", "1", "--quiet", "--", src.url, dest], opts.env);
-      if (r.code !== 0) throw new PluginError(`git clone ${src.url} failed: ${r.stderr.trim() || `exit ${r.code}`}`);
-      rmSync(join(dest, ".git"), { recursive: true, force: true });
-    }
-    return dest;
-  } catch (e) {
-    rmSync(dest, { recursive: true, force: true });
-    throw e;
-  }
-}
-
-type MarketplaceEntry = { name: string; source: string | Record<string, unknown> };
-
-export function parseMarketplace(raw: unknown): { plugins: MarketplaceEntry[]; problems: string[] } {
-  const problems: string[] = [];
-  if (!isObject(raw) || !Array.isArray(raw.plugins)) return { plugins: [], problems: ['expected {"plugins": [...]}'] };
-  const plugins: MarketplaceEntry[] = [];
-  for (const p of raw.plugins as unknown[]) {
-    if (isObject(p) && typeof p.name === "string" && (typeof p.source === "string" || isObject(p.source)))
-      plugins.push({ name: p.name, source: p.source });
-    else problems.push('each plugin needs a "name" and a "source"');
-  }
-  return { plugins, problems };
-}
-
-// Where a marketplace entry's plugin lives, resolved against the marketplace.
-function entrySource(entry: MarketplaceEntry, marketplaceRoot: string): PluginSource & { kind: "dir" | "git" } {
-  const s = entry.source;
-  if (typeof s === "string") {
-    const path = resolve(marketplaceRoot, s);
-    if (isAbsolute(s) || !inside(marketplaceRoot, path))
-      throw new PluginError(`marketplace entry ${entry.name}: source ${s} must be a path inside the marketplace`);
-    if (!isDir(path)) throw new PluginError(`marketplace entry ${entry.name}: ${s} is not a folder`);
-    return { kind: "dir", path };
-  }
-  if (s.source === "github" && typeof s.repo === "string" && /^[\w.-]+\/[\w.-]+$/.test(s.repo))
-    return { kind: "git", url: `https://github.com/${s.repo}.git` };
-  if ((s.source === "url" || s.source === "git") && typeof s.url === "string" && GIT_URL.test(s.url))
-    return { kind: "git", url: s.url };
-  throw new PluginError(
-    `marketplace entry ${entry.name}: source must be a "./path", {"source": "github", "repo"} or {"source": "url", "url"}`,
-  );
-}
-
-// Fetches a plugin and reads it, without installing. Throws PluginError when it cannot be a plugin.
-export async function preparePlugin(spec: string, opts: InstallOptions): Promise<PreparedPlugin> {
-  const source = classifySource(spec, opts.cwd);
-  let location: PluginSource & { kind: "dir" | "git" };
-  let marketplaceCheckout: string | undefined;
-  let marketplace: string | undefined;
-  let wanted: string | undefined;
-  if (source.kind === "marketplace") {
-    wanted = source.plugin;
-    marketplace = describeSource(source.marketplace);
-    let root: string;
-    if (source.marketplace.kind === "dir") root = source.marketplace.path;
-    else root = marketplaceCheckout = await stage(source.marketplace, opts);
-    try {
-      const file = join(root, ".claude-plugin", "marketplace.json");
-      if (!existsSync(file)) throw new PluginError(`${marketplace} has no .claude-plugin/marketplace.json`);
-      let raw: unknown;
-      try {
-        raw = JSON.parse(readFileSync(file, "utf8"));
-      } catch (e) {
-        throw new PluginError(`${file} is not valid JSON: ${(e as Error).message}`);
-      }
-      const m = parseMarketplace(raw);
-      const entry = m.plugins.find((p) => p.name === source.plugin);
-      if (!entry)
-        throw new PluginError(
-          `${marketplace} has no plugin named ${source.plugin}${m.plugins.length ? `; it lists ${m.plugins.map((p) => p.name).join(", ")}` : ""}`,
-        );
-      // A local source is copied below, before a checkout it may live in is removed.
-      location = entrySource(entry, root);
-    } catch (e) {
-      if (marketplaceCheckout) rmSync(marketplaceCheckout, { recursive: true, force: true });
-      throw e;
-    }
-  } else location = source;
-  let staged: string | undefined;
-  try {
-    staged = await stage(location, opts);
-  } finally {
-    if (marketplaceCheckout) rmSync(marketplaceCheckout, { recursive: true, force: true });
-  }
-  const discard = () => rmSync(staged, { recursive: true, force: true });
-  const read = readPluginManifest(staged);
+// Reads a staged folder as a plugin. Throws PluginError when it cannot be one.
+export function readStagedPlugin(
+  fetched: { root: string; dir: string; source: Source; discard(): void },
+  label: string,
+  wanted?: string,
+  marketplace?: string,
+): PreparedPlugin {
+  const read = readPluginManifest(fetched.dir);
   if (!read.manifest) {
-    discard();
-    throw new PluginError(`${describeSource(source)}: ${read.problems.join("; ")}`);
+    fetched.discard();
+    throw new PluginError(`${label}: ${read.problems.join("; ")}`);
   }
   if (wanted && read.manifest.name !== wanted) {
-    discard();
+    fetched.discard();
     throw new PluginError(`marketplace lists ${wanted}, but its plugin.json is named ${read.manifest.name}`);
   }
-  const summary = summarizePlugin(staged, read.manifest);
+  const summary = summarizePlugin(fetched.dir, read.manifest);
   summary.problems.unshift(...read.problems);
   return {
     name: read.manifest.name,
     manifest: read.manifest,
     summary,
-    root: staged,
-    source: describeSource(source),
+    root: fetched.dir,
+    stagingRoot: fetched.root,
+    source: label,
+    origin: fetched.source,
     ...(marketplace ? { marketplace } : {}),
-    discard,
+    discard: fetched.discard,
   };
+}
+
+// A plugin out of an opened marketplace (the person's own pick, by name).
+export async function preparePluginFromMarketplace(
+  name: string,
+  market: Awaited<ReturnType<typeof openMarketplace>>,
+  opts: InstallOptions,
+): Promise<PreparedPlugin> {
+  const entry = market.plugins.find((p) => p.name === name);
+  if (!entry)
+    throw new PluginError(
+      `${market.label} has no plugin named ${name}${market.plugins.length ? `; it lists ${market.plugins.map((p) => p.name).join(", ")}` : ""}`,
+    );
+  let location: Source;
+  try {
+    location = entrySource(entry, market.origin, githubBase(opts.env));
+  } catch (e) {
+    throw new PluginError((e as Error).message);
+  }
+  const fetched = await fetchSource(location, fetchOptions(opts));
+  return readStagedPlugin(fetched, `${name}@${market.label}`, name, market.label);
+}
+
+// Fetches a plugin and reads it, without installing. Throws PluginError when it cannot be a plugin.
+// `spec` is anything parseSource takes, name@<marketplace: an added name or a source>, or a bare
+// plugin name looked up in the marketplaces that were added.
+export async function preparePlugin(spec: string, opts: InstallOptions): Promise<PreparedPlugin> {
+  try {
+    return await preparePluginUnwrapped(spec, opts);
+  } catch (e) {
+    if (e instanceof PluginError || !(e instanceof InstallError)) throw e;
+    throw new PluginError(e.message);
+  }
+}
+
+async function preparePluginUnwrapped(spec: string, opts: InstallOptions): Promise<PreparedPlugin> {
+  const popts = parseOptions(opts);
+  const exists = isDir(resolve(opts.cwd, spec));
+  const at = !exists && !GIT_URL.test(spec) ? spec.match(/^([a-z0-9][a-z0-9-]*)@(.+)$/) : null;
+  if (at?.[1] && at[2]) {
+    let market: Awaited<ReturnType<typeof openMarketplace>>;
+    try {
+      market = await openMarketplace(at[2], { ...opts, ...fetchOptions(opts), ...popts });
+    } catch (e) {
+      if (e instanceof InstallError && /not a folder|no such folder|is not a folder, a git URL/.test(e.message))
+        throw new PluginError(
+          `${spec} is not a directory, a git URL, or <plugin>@<marketplace folder, repository or added name> (no such marketplace: ${at[2]})`,
+        );
+      throw e;
+    }
+    try {
+      return await preparePluginFromMarketplace(at[1], market, opts);
+    } finally {
+      market.discard();
+    }
+  }
+  if (!exists && /^[a-z0-9][a-z0-9-]*$/.test(spec)) {
+    const hits = findInMarketplaces(opts.tehHome, spec);
+    const names = Object.keys(readMarketplaces(opts.tehHome));
+    if (hits.length === 0)
+      throw new PluginError(
+        names.length
+          ? `no plugin named ${spec} in the marketplaces you added (${names.join(", ")}); \`teh plugin marketplace list\` shows what each has`
+          : `${spec} is not a folder or a repository, and you have not added a marketplace to look it up in; add one with \`teh plugin marketplace add <source>\``,
+      );
+    if (hits.length > 1)
+      throw new PluginError(
+        `${spec} is in more than one marketplace; choose with ${hits.map((h) => `${spec}@${h.marketplace}`).join(" or ")}`,
+      );
+    const hit = hits[0] as (typeof hits)[number];
+    const market = await openMarketplace(hit.marketplace, { ...opts, ...fetchOptions(opts), ...popts });
+    try {
+      return await preparePluginFromMarketplace(spec, market, opts);
+    } finally {
+      market.discard();
+    }
+  }
+  const source = parseSource(spec, popts);
+  const fetched = await fetchSource(source, fetchOptions(opts));
+  return readStagedPlugin(fetched, describeSource(source));
 }
 
 // Moves a prepared plugin into <tehHome>/plugins/<name> and records it. An earlier copy of the
@@ -581,15 +536,89 @@ export function commitPlugin(p: PreparedPlugin, tehHome: string): { replaced: bo
   const dest = join(pluginsDir(tehHome), p.name);
   const { plugins } = readRegistry(tehHome);
   const replaced = !!plugins[p.name];
+  mkdirSync(pluginsDir(tehHome), { recursive: true });
   rmSync(dest, { recursive: true, force: true });
   renameSync(p.root, dest);
+  rmSync(p.stagingRoot, { recursive: true, force: true });
   delete plugins[p.name];
   plugins[p.name] = {
     source: p.source,
+    origin: p.origin,
     installedAt: new Date().toISOString(),
     enabled: true,
     ...(p.marketplace ? { marketplace: p.marketplace } : {}),
   };
   writeRegistry(tehHome, plugins);
   return { replaced };
+}
+
+// --- Updating -------------------------------------------------------------------------------------
+
+export type PluginDiff = {
+  added: { commands: string[]; skills: string[]; agents: string[]; hooks: string[]; mcpServers: string[] };
+  removed: { commands: string[]; skills: string[]; agents: string[]; hooks: string[]; mcpServers: string[] };
+  // A hook command or an MCP server command that was not there before: new code.
+  codeChanged: boolean;
+};
+
+const hookKey = (h: { event: string; what: string }) => `${h.event}  ${h.what}`;
+const mcpKey = (m: { name: string; what: string }) => `${m.name}  ${m.what}`;
+
+export function diffSummaries(before: PluginSummary, after: PluginSummary): PluginDiff {
+  const delta = (a: string[], b: string[]) => b.filter((x) => !a.includes(x));
+  const sides = (a: PluginSummary, b: PluginSummary) => ({
+    commands: delta(a.commands, b.commands),
+    skills: delta(a.skills, b.skills),
+    agents: delta(a.agents, b.agents),
+    hooks: delta(a.hooks.map(hookKey), b.hooks.map(hookKey)),
+    mcpServers: delta(a.mcpServers.map(mcpKey), b.mcpServers.map(mcpKey)),
+  });
+  const added = sides(before, after);
+  return {
+    added,
+    removed: sides(after, before),
+    codeChanged: added.hooks.length > 0 || added.mcpServers.length > 0,
+  };
+}
+
+export type PreparedUpdate = {
+  prepared: PreparedPlugin;
+  diff: PluginDiff;
+  fromSha?: string;
+  toSha?: string;
+  // The same commit is already installed.
+  upToDate: boolean;
+};
+
+// Fetches the plugin again from where it was installed from and compares it with the installed copy.
+export async function preparePluginUpdate(name: string, opts: InstallOptions): Promise<PreparedUpdate> {
+  const entry = readRegistry(opts.tehHome).plugins[name];
+  if (!entry) throw new PluginError(`no installed plugin named ${name}; \`teh plugin list\` lists them`);
+  const root = join(pluginsDir(opts.tehHome), name);
+  const installed = readPluginManifest(root);
+  if (!installed.manifest) throw new PluginError(`${name}: ${installed.problems.join("; ")}`);
+  const before = summarizePlugin(root, installed.manifest);
+  let prepared: PreparedPlugin;
+  if (entry.origin) {
+    try {
+      const fetched = await fetchSource(entry.origin, fetchOptions(opts));
+      prepared = readStagedPlugin(fetched, entry.source, name, entry.marketplace);
+    } catch (e) {
+      if (e instanceof PluginError || !(e instanceof InstallError)) throw e;
+      throw new PluginError(e.message);
+    }
+  } else prepared = await preparePlugin(entry.source, opts);
+  if (prepared.name !== name) {
+    prepared.discard();
+    throw new PluginError(`${entry.source} now holds a plugin named ${prepared.name}, not ${name}; nothing changed`);
+  }
+  const fromSha = entry.origin?.kind === "git" ? entry.origin.sha : undefined;
+  const toSha = prepared.origin.kind === "git" ? prepared.origin.sha : undefined;
+  return {
+    prepared,
+    diff: diffSummaries(before, prepared.summary),
+    ...(fromSha ? { fromSha } : {}),
+    ...(toSha ? { toSha } : {}),
+    upToDate: !!fromSha && fromSha === toSha,
+  };
 }

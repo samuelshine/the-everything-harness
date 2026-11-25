@@ -2,24 +2,31 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import {
+  addMcpServers,
   buildAuthorizeUrl,
   connectMcp,
   discoverAuth,
   estimateTokens,
   exchangeMcpCode,
   findProjectRoot,
+  hasMcpServer,
   isTrusted,
   loadMcpConfig,
   loadPlugins,
+  MCP_NAME,
+  McpConfigError,
   type McpConnection,
   McpCredentials,
   type McpRegistration,
   type McpServerConfig,
+  mcpFileFor,
   type PinStore,
+  parseMcpServers,
   pkce,
   pluginLabel,
   randomToken,
   registerClient,
+  removeMcpServer,
   type Sandbox,
   secretStore,
   type Tool,
@@ -147,6 +154,110 @@ const where = (root: string, s: McpServerConfig, home: string) =>
 
 const describe = (s: McpServerConfig) => (s.transport === "stdio" ? [s.command, ...s.args].join(" ") : s.url);
 
+export type McpManage = { scope?: string; transport?: string; env: string[]; header: string[]; force: boolean };
+
+const MANAGE_USAGE =
+  "teh: usage: teh mcp add [--scope user|project] [--transport stdio|http] [-e KEY=VALUE]… [-H \"Header: value\"]… <name> <command-or-url> [-- args…]\n       teh mcp add-json [--scope user|project] <name> '<json>'\n       teh mcp remove <name> [--scope user|project]\n";
+
+// `teh mcp add|add-json|remove`: writes teh's own config (~/.teh/mcp.json, or .mcp.json in the project).
+function manageMcp(io: Io, verb: string, args: string[], m: McpManage): number {
+  const usage = (msg?: string) => {
+    io.err(`${msg ? `teh: ${msg}\n` : ""}${MANAGE_USAGE}`);
+    return 2;
+  };
+  if (m.scope !== undefined && m.scope !== "user" && m.scope !== "project")
+    return usage(`--scope must be user or project (got ${m.scope})`);
+  const home = tehHome(io.env);
+  const root = findProjectRoot(io.cwd);
+  const file = (scope: "user" | "project") => mcpFileFor(scope, home, root);
+  const name = args[0];
+  if (!name) return usage("name the server");
+  if (!MCP_NAME.test(name)) return usage(`server name "${name}" may only use letters, digits, "_" and "-"`);
+  try {
+    if (verb === "remove") {
+      const scopes = m.scope ? [m.scope as "user" | "project"] : (["user", "project"] as const);
+      const where = scopes.filter((s) => hasMcpServer(file(s), name));
+      if (!where.length) {
+        io.err(`teh: no MCP server named ${name} in ${scopes.map((s) => file(s)).join(" or ")}\n`);
+        return 1;
+      }
+      if (where.length > 1) return usage(`${name} is in both scopes; choose with --scope user or --scope project`);
+      removeMcpServer(file(where[0] as "user" | "project"), name);
+      io.out(`Removed ${name} from ${file(where[0] as "user" | "project")}.\n`);
+      return 0;
+    }
+    const scope = (m.scope ?? "user") as "user" | "project";
+    let entry: Record<string, unknown>;
+    if (verb === "add-json") {
+      const text = args[1];
+      if (!text) return usage("give the server as JSON");
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch (e) {
+        return usage(`not valid JSON: ${(e as Error).message}`);
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return usage("the JSON must be an object");
+      entry = parsed as Record<string, unknown>;
+    } else {
+      const target = args[1];
+      if (!target) return usage("give a command or a URL");
+      const transport = m.transport ?? (/^https?:\/\//.test(target) ? "http" : "stdio");
+      if (transport === "sse")
+        return usage(
+          "the old SSE transport is not supported; use the server's streamable HTTP endpoint (--transport http)",
+        );
+      if (transport !== "stdio" && transport !== "http")
+        return usage(`--transport must be stdio or http (got ${transport})`);
+      if (transport === "http") {
+        if (m.env.length) return usage("-e applies to stdio servers; use -H for an HTTP server's headers");
+        if (args.length > 2) return usage("an HTTP server takes a URL and no arguments");
+        const headers: Record<string, string> = {};
+        for (const h of m.header) {
+          const i = h.indexOf(":");
+          if (i < 1) return usage(`header "${h}" must look like "Name: value"`);
+          headers[h.slice(0, i).trim()] = h.slice(i + 1).trim();
+        }
+        entry = { type: "http", url: target, ...(Object.keys(headers).length ? { headers } : {}) };
+      } else {
+        if (m.header.length) return usage("-H applies to HTTP servers; use -e for a stdio server's environment");
+        const env: Record<string, string> = {};
+        for (const kv of m.env) {
+          const i = kv.indexOf("=");
+          if (i < 1) return usage(`environment "${kv}" must look like KEY=VALUE`);
+          env[kv.slice(0, i)] = kv.slice(i + 1);
+        }
+        const rest = args.slice(2);
+        entry = {
+          command: target,
+          ...(rest.length ? { args: rest } : {}),
+          ...(Object.keys(env).length ? { env } : {}),
+        };
+      }
+    }
+    const check = parseMcpServers({ mcpServers: { [name]: entry } }, scope, "the server", io.env);
+    const bad = check.problems.filter((p) => !/environment variable/.test(p.message));
+    if (bad.length) return usage(bad.map((p) => p.message).join("; "));
+    for (const p of check.problems) io.err(`teh: warning: ${p.message}\n`);
+    const target = file(scope);
+    const { conflicts } = addMcpServers(target, { [name]: entry }, m.force);
+    if (conflicts.length && !m.force) {
+      io.err(`teh: ${name} is already in ${target}; --force replaces it, or remove it first\n`);
+      return 1;
+    }
+    io.out(
+      `Added ${name} to ${target}.${scope === "project" ? " A project's .mcp.json starts only after `teh trust`." : ""} \`teh mcp\` starts it and lists its tools.\n`,
+    );
+    if (scope === "project" && JSON.stringify(entry).match(/(token|secret|key|bearer)/i))
+      io.err("teh: warning: this file is usually committed; keep secrets out of it with \u0024{VAR} references\n");
+    return 0;
+  } catch (e) {
+    if (!(e instanceof McpConfigError)) throw e;
+    io.err(`teh: ${e.message}\n`);
+    return 1;
+  }
+}
+
 // `teh mcp [login|logout|pin] [server]`.
 export async function mcpCommand(
   io: Io,
@@ -154,14 +265,18 @@ export async function mcpCommand(
   flags: string[],
   strict: boolean,
   deps: { fetch?: typeof fetch; openBrowser?: (url: string) => void } = {},
+  manage: McpManage = { env: [], header: [], force: false },
 ): Promise<number> {
   const [verb, name] = args;
   if (!verb) return printMcp(io, flags, strict);
+  if (verb === "add" || verb === "add-json" || verb === "remove") return manageMcp(io, verb, args.slice(1), manage);
   const plan = planMcp(io, flags, strict);
   const all = [...plan.servers, ...plan.untrusted];
   if (verb === "pin") return pin(io, plan.servers, name);
   if (verb !== "login" && verb !== "logout") {
-    io.err("teh: usage: teh mcp [login <server> | logout <server> | pin <server|all>]\n");
+    io.err(
+      "teh: usage: teh mcp [login <server> | logout <server> | pin <server|all> | add … | add-json … | remove <name>]\n",
+    );
     return 2;
   }
   const server = all.find((s) => s.name === name);
@@ -295,7 +410,7 @@ export async function printMcp(io: Io, flags: string[], strict: boolean): Promis
   const plan = planMcp(io, flags, strict);
   if (!plan.servers.length && !plan.untrusted.length) {
     io.out(
-      'No MCP servers configured. Add them to .mcp.json in the project or ~/.teh/mcp.json, in Claude Code\'s format:\n  {"mcpServers": {"name": {"command": "npx", "args": ["-y", "some-mcp-server"]}}}\n',
+      'No MCP servers configured. Add one with `teh mcp add <name> -- npx -y <package>` (or `teh mcp add <name> <url>`), or write .mcp.json in the project or ~/.teh/mcp.json in Claude Code\'s format:\n  {"mcpServers": {"name": {"command": "npx", "args": ["-y", "some-mcp-server"]}}}\n',
     );
     for (const w of plan.warnings) io.err(`teh: warning: ${w}\n`);
     return 0;

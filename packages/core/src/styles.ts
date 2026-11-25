@@ -1,5 +1,5 @@
 // Output styles (ADR-0015): Markdown files that change how teh talks and works for a whole
-// session, in Claude Code's format, so existing ~/.claude/output-styles files work as they are.
+// session, in Claude Code's format, so a project's .claude/output-styles files work as they are.
 // A style replaces the base prompt's response-format guidance; it also drops the coding
 // guidance unless its frontmatter says `keep-coding-instructions: true` (Claude Code's
 // default). Safety guidance about approvals and honest reporting is always kept.

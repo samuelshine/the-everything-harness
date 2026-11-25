@@ -111,7 +111,7 @@ describe("teh plugin", () => {
     const bad = await call(["plugin", "install", temp(), "--yes"]);
     expect(bad.code).toBe(1);
     expect(bad.err).toContain("this is not a plugin");
-    expect((await call(["plugin", "install", "nonsense", "--yes"])).err).toContain("not a directory");
+    expect((await call(["plugin", "install", "nonsense", "--yes"])).err).toContain("not a folder or a repository");
     expect((await call(["plugin", "install"])).code).toBe(2);
     expect((await call(["plugin", "frobnicate"])).code).toBe(2);
   });
