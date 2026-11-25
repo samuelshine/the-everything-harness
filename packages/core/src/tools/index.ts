@@ -8,6 +8,7 @@ import { todoWriteTool } from "./todo";
 import type { Tool } from "./tool";
 import { webFetchTool, webSearchTool } from "./web";
 
+export { posixShell, shellArgv } from "./bash";
 export * from "./media";
 export * from "./notebook";
 export * from "./plan";
