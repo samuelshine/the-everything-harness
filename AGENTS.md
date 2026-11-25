@@ -13,4 +13,4 @@ Instructions for any coding agent (Claude Code, Codex, `teh` itself) and for peo
 - Tests use fake providers or recorded fixtures. No paid API keys in tests; live checks use local models (Ollama).
 - Short-lived typed branches (`feat/…`, `fix/…`, `docs/…`), Conventional Commits, PRs to `main`. Never commit to `main`. Merge rather than rebase and force-push.
 - `packages/core` has no terminal or process globals.
-- Never impersonate a first-party client (ADR-0009): do not read `~/.claude/` or `~/.codex/`, or copy their client IDs, user agents or system prompts.
+- Never impersonate a first-party client (ADR-0009): do not read other harnesses' credentials, settings or sessions (`~/.claude/`, `~/.codex/` and the like), or copy their client IDs, user agents or system prompts. The one exception is the import commands the user runs (`teh skill import`, `teh settings import`): they read only skills, commands and agents, and the permission rules and hooks in a settings file, and show what they will copy first.
