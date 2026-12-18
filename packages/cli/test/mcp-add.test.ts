@@ -19,7 +19,8 @@ describe("teh mcp add / add-json / remove", () => {
       env: { TOKEN: "abc", X: "1" },
     });
     // It may hold tokens, so it is not world-readable.
-    expect(statSync(join(home, "mcp.json")).mode & 0o077).toBe(0);
+    // (Windows has no POSIX modes.)
+    if (process.platform !== "win32") expect(statSync(join(home, "mcp.json")).mode & 0o077).toBe(0);
   });
 
   test("an http server from a URL, with -H headers; --transport is accepted", async () => {

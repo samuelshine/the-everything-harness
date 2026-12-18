@@ -124,7 +124,9 @@ export type GitRunner = (
 
 export const runGit: GitRunner = async (args, env) => {
   try {
-    const p = Bun.spawn(["git", ...args], {
+    // core.autocrlf=false: files arrive as the repo has them on every OS, so a Windows
+    // checkout does not turn them into CRLF and change their hashes.
+    const p = Bun.spawn(["git", "-c", "core.autocrlf=false", ...args], {
       env: { ...env, GIT_TERMINAL_PROMPT: "0" } as Record<string, string>,
       stdin: "ignore",
       stdout: "pipe",

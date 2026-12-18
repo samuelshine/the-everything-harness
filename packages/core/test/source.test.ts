@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { childSource, fetchSource, InstallError, parseSource } from "../src/source";
 import { tempDir } from "./helpers";
 
@@ -73,7 +73,7 @@ describe("childSource", () => {
       ref: "r",
       subpath: "a/b/c",
     });
-    expect(childSource({ kind: "local", path: "/m" }, "./p")).toEqual({ kind: "local", path: "/m/p" });
+    expect(childSource({ kind: "local", path: "/m" }, "./p")).toEqual({ kind: "local", path: resolve("/m", "p") });
     expect(childSource({ kind: "local", path: "/m" }, "../x")).toBeUndefined();
     expect(childSource({ kind: "local", path: "/m" }, "/etc")).toBeUndefined();
   });

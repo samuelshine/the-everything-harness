@@ -196,9 +196,9 @@ describe("teh skill import", () => {
     const r = await call(["skill", "import", "--list"], importOpts(home));
     expect(r.code).toBe(0);
     const row = (id: string) => r.out.split("\n").find((l) => l.startsWith(id)) ?? "";
-    expect(row("claude-code")).toMatch(/~\/\.claude\s+1\s+1\s+1/);
-    expect(row("codex")).toMatch(/~\/\.codex\s+1\s+1\s+0/);
-    expect(row("opencode")).toMatch(/\.config\/opencode\s+2\s+1\s+1/);
+    expect(row("claude-code")).toMatch(/~[/\\]\.claude\s+1\s+1\s+1/);
+    expect(row("codex")).toMatch(/~[/\\]\.codex\s+1\s+1\s+0/);
+    expect(row("opencode")).toMatch(/\.config[/\\]opencode\s+2\s+1\s+1/);
     expect(row("kilo-code")).toMatch(/\s+1\s+1\s+0/);
     expect(row("gemini-cli")).toMatch(/\s+0\s+2\s+0/);
     expect(row("cursor")).toMatch(/\s+1\s+1\s+0/);
