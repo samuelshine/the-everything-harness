@@ -18,6 +18,12 @@ import { VirtualTerminal } from "./vt";
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), "teh-tui-")));
 const settle = () => new Promise((r) => setTimeout(r, 30));
+/** Wait until the screen shows `pattern`, for runs whose length is not ours to fix (a subagent's turns). */
+async function until(vt: VirtualTerminal, pattern: RegExp | string, timeoutMs = 5000) {
+  const end = Date.now() + timeoutMs;
+  const shown = () => (typeof pattern === "string" ? vt.text().includes(pattern) : pattern.test(vt.text()));
+  while (!shown() && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+}
 
 function setup(provider: Provider, opts: Partial<TuiOptions> = {}) {
   const cwd = temp();
@@ -348,6 +354,7 @@ describe("TuiApp", () => {
       },
     });
     await type("how many?\r");
+    await until(vt, "● There are two.");
     expect(vt.text()).toMatch(
       /◆ Explore\(count text files\)\n {2}⎿ {2}Done \(1 tool use · 15 tokens · \d+s · ollama:small\)\n\n● There are two\./,
     );
