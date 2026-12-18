@@ -55,14 +55,32 @@ export function shellRunner(cwd: string, env: Record<string, string | undefined>
       // Its own process group, so stopping it also stops what it started.
       detached: process.platform !== "win32",
     });
-    const stop = () => killTree(proc);
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
+      killTree(proc);
+    };
     if (signal.aborted) stop();
     signal.addEventListener("abort", stop, { once: true });
-    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    const chunks = { out: "", err: "" };
+    const drained = Promise.all([
+      drain(proc.stdout, (t) => (chunks.out += t)),
+      drain(proc.stderr, (t) => (chunks.err += t)),
+    ]);
     const code = await proc.exited;
+    // A stopped command's grandchildren can outlive the kill and hold the pipes open (Windows:
+    // Git's bash.exe is a launcher), so after a stop the output gets a moment, not forever.
+    await (stopped ? Promise.race([drained, Bun.sleep(250)]) : drained);
     signal.removeEventListener("abort", stop);
-    return { output: out + err, code: proc.signalCode ? null : code };
+    // A stop reports no exit code; on Windows taskkill /F leaves exit code 1 and no signal.
+    return { output: chunks.out + chunks.err, code: stopped || proc.signalCode ? null : code };
   };
+}
+
+async function drain(stream: ReadableStream<Uint8Array>, add: (text: string) => void) {
+  const decoder = new TextDecoder();
+  for await (const chunk of stream) add(decoder.decode(chunk, { stream: true }));
+  add(decoder.decode());
 }
 
 // --- Ctrl+G ------------------------------------------------------------------------------
