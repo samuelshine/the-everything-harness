@@ -6,7 +6,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
-  readlinkSync,
+  realpathSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -284,7 +284,7 @@ describe("teh skill import", () => {
     expect(r.code).toBe(0);
     const dest = join(home, ".teh", "skills", "human");
     expect(lstatSync(dest).isSymbolicLink()).toBe(true);
-    expect(readlinkSync(dest)).toBe(join(home, ".claude", "skills", "human"));
+    expect(realpathSync(dest)).toBe(realpathSync(join(home, ".claude", "skills", "human")));
     expect(lstatSync(join(home, ".teh", "commands", "review.md")).isSymbolicLink()).toBe(true);
     writeFileSync(join(home, ".claude", "skills", "human", "SKILL.md"), skillMd("human", "Edited."));
     expect(readFileSync(join(dest, "SKILL.md"), "utf8")).toContain("Edited.");

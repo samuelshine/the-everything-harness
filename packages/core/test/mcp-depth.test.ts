@@ -1,6 +1,8 @@
 // ADR-0025: resources, prompts, roots, list_changed, pinning, images, tool search and OAuth.
 import { afterEach, describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { runAgent } from "../src/agent";
 import { MemoryStore } from "../src/auth/secrets";
 import {
@@ -84,7 +86,8 @@ describe("MCP resources, prompts and roots", () => {
       },
       close: async () => {},
     };
-    const client = new McpClient("x", t, "1", ["/work/proj"]);
+    const root = join(tmpdir(), "proj");
+    const client = new McpClient("x", t, "1", [root]);
     await client.connect();
     expect((sent[0] as { params: { capabilities: unknown } }).params.capabilities).toEqual({
       roots: { listChanged: false },
@@ -93,7 +96,7 @@ describe("MCP resources, prompts and roots", () => {
     expect(sent.at(-1)).toEqual({
       jsonrpc: "2.0",
       id: "r1",
-      result: { roots: [{ uri: "file:///work/proj", name: "proj" }] },
+      result: { roots: [{ uri: pathToFileURL(root).href, name: "proj" }] },
     });
     deliver({ jsonrpc: "2.0", id: "s1", method: "sampling/createMessage" });
     expect((sent.at(-1) as { error?: { code: number } }).error?.code).toBe(-32601);
@@ -345,8 +348,9 @@ describe("sandboxed stdio servers", () => {
     const sandbox = {
       kind: "seatbelt" as const,
       wrap: (argv: string[], level: string) => {
+        // A fake wrapper: it records the call and runs the server unchanged, on every OS.
         wrapped.push([level, ...argv]);
-        return ["/usr/bin/env", "TEH_SANDBOXED=1", ...argv];
+        return argv;
       },
       describe: () => "fake",
     };

@@ -57,6 +57,18 @@ class SecretServiceStore implements SecretStore {
   }
 }
 
+// Account names such as `mcp:<hash>` are not safe file names everywhere: on Windows a `:`
+// writes to an NTFS alternate data stream. Anything outside [A-Za-z0-9._-] is %-encoded.
+function fileName(account: string): string {
+  return account.replace(/[^A-Za-z0-9._-]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+}
+
+// Before names were encoded, POSIX systems stored them as given. Such a file is still read,
+// and replaced or removed with the encoded one.
+function legacyName(account: string): string | undefined {
+  return fileName(account) !== account && process.platform !== "win32" ? account : undefined;
+}
+
 export class FileStore implements SecretStore {
   readonly kind = "file" as const;
   private readonly dir: string;
@@ -64,20 +76,28 @@ export class FileStore implements SecretStore {
     this.dir = join(tehHome, "auth", "secrets");
   }
   get(account: string) {
-    try {
-      return readFileSync(join(this.dir, account), "utf8");
-    } catch {
-      return undefined;
+    const legacy = legacyName(account);
+    for (const name of legacy ? [fileName(account), legacy] : [fileName(account)]) {
+      try {
+        return readFileSync(join(this.dir, name), "utf8");
+      } catch {}
     }
+    return undefined;
   }
   set(account: string, value: string) {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    const path = join(this.dir, account);
+    const path = join(this.dir, fileName(account));
     writeFileSync(path, value, { mode: 0o600 });
     chmodSync(path, 0o600);
+    this.removeLegacy(account);
   }
   delete(account: string) {
-    rmSync(join(this.dir, account), { force: true });
+    rmSync(join(this.dir, fileName(account)), { force: true });
+    this.removeLegacy(account);
+  }
+  private removeLegacy(account: string) {
+    const legacy = legacyName(account);
+    if (legacy) rmSync(join(this.dir, legacy), { force: true });
   }
 }
 

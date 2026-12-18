@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { call, fakeGithub, git, put, temp } from "./install-helpers";
 
 // "${CLAUDE_PLUGIN_ROOT}" written out, without tripping the template-string lint.
@@ -41,7 +42,11 @@ describe("teh install: plugins", () => {
     expect(r.code).toBe(0);
     expect(existsSync(join(r.home, "plugins", "fmt", "commands", "format.md"))).toBe(true);
     expect(existsSync(join(r.home, "plugins", "fmt", ".git"))).toBe(false);
-    expect(registry(r.home).fmt.origin).toEqual({ kind: "git", url: `file://${gh.base}/acme/fmt.git`, sha });
+    expect(registry(r.home).fmt.origin).toEqual({
+      kind: "git",
+      url: `${pathToFileURL(gh.base).href}/acme/fmt.git`,
+      sha,
+    });
   });
 
   test("#ref pins a tag, and the recorded commit is that tag's", async () => {

@@ -248,7 +248,8 @@ export function installSkill(
   const replaced = !!reg.skills[c.name];
   mkdirSync(skillsDir, { recursive: true });
   rmSync(dest, { recursive: true, force: true });
-  if (opts.link) symlinkSync(c.dir, dest, "dir");
+  // A junction on Windows: unlike a directory symlink it needs neither admin rights nor Developer Mode.
+  if (opts.link) symlinkSync(c.dir, dest, process.platform === "win32" ? "junction" : "dir");
   else copyTree(c.dir, dest);
   reg.skills[c.name] = {
     source,
@@ -471,9 +472,8 @@ export function importItems(
     }
     mkdirSync(commandsDirOf(skillsDir), { recursive: true });
     rmSync(dest, { force: true });
-    const link = !!opts.link && it.format === "md";
-    if (link) symlinkSync(it.path, dest);
-    else writeFileSync(dest, md);
+    const link = !!opts.link && it.format === "md" && linkFile(it.path, dest);
+    if (!link) writeFileSync(dest, md);
     reg.commands[it.name] = {
       source,
       origin: { kind: "import", harness: it.harness, path: it.path, item: "command" },
@@ -485,4 +485,16 @@ export function importItems(
     results.push({ item: it, status: link ? "linked" : "imported" });
   }
   return results;
+}
+
+// A file symlink. Windows allows one only with admin rights or Developer Mode; without them the
+// command is copied instead (and reported as imported, not linked).
+function linkFile(target: string, dest: string): boolean {
+  try {
+    symlinkSync(target, dest, "file");
+    return true;
+  } catch (e) {
+    if (process.platform === "win32" && (e as NodeJS.ErrnoException).code === "EPERM") return false;
+    throw e;
+  }
 }

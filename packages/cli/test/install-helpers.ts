@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { FakeProvider, type Provider } from "@everything-harness/core";
 import { run } from "../src/cli";
 
@@ -31,7 +32,8 @@ export function fakeGithub() {
   const base = temp();
   return {
     base,
-    env: { TEH_GITHUB_BASE: `file://${base}/` },
+    // pathToFileURL: `file://C:\\…` is not a URL git accepts on Windows.
+    env: { TEH_GITHUB_BASE: `${pathToFileURL(base).href}/` },
     // Creates (or adds a commit to) owner/repo with these files; returns the commit SHA.
     repo(slug: string, files: Record<string, string | object>, opts: { tag?: string; message?: string } = {}) {
       const dir = join(base, `${slug}.git`);

@@ -1,5 +1,6 @@
 // A small MCP client (ADR-0017, ADR-0025): JSON-RPC 2.0 over stdio or streamable HTTP, for
 // tools, resources, prompts and roots. No SDK dependency; the protocol surface is small.
+import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Sandbox } from "../sandbox";
 import type { McpServerConfig } from "./config";
@@ -428,7 +429,7 @@ export class McpClient {
             ? {
                 jsonrpc: "2.0",
                 id: m.id,
-                result: { roots: this.roots.map((r) => ({ uri: pathToFileURL(r).href, name: r.split("/").pop() })) },
+                result: { roots: this.roots.map((r) => ({ uri: pathToFileURL(r).href, name: basename(r) })) },
               }
             : { jsonrpc: "2.0", id: m.id, error: { code: -32601, message: `teh does not support ${m.method}` } };
       void this.transport.send(reply).catch(() => {});
