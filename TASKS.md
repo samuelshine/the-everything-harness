@@ -6,18 +6,25 @@ The single list of what is in flight and what is left. It lives in the repo, not
 - **Decisions:** [docs/adr/](docs/adr/). A task that changes a decision updates its ADR.
 - **Format:** `- [ ]` open, `- [x]` done (delete done items once their PR is merged and noted in the roadmap), `- [~]` started and saved on a branch. Add the branch or PR on the line.
 
-*Last updated: 2026-11-25.*
+*Last updated: 2026-12-18.*
 
 ## Resume here
 
-M2–M4 are finished and up for review as a stack of PRs; M5 is in progress. Merge the PRs in order; after each merge, merge `main` into the next branch (no rebase or force-push).
+M2–M4 are up as stacked PRs (#34 → `main`, #35 → `feat/measurement`, #36 → `feat/interactive`). All three are green on Ubuntu, macOS and Windows and ready to merge. M5 is finished on its branch, with no PR yet. Merge in order; after each merge, merge `main` into the next branch (no rebase or force-push).
 
-| Branch | Base | State |
+| Branch | Worktree | State |
 |---|---|---|
-| `feat/measurement` | `main` | M2 done, PR open. |
-| `feat/interactive` | `feat/measurement` | M3 done, PR open. |
-| `feat/extensions` | `feat/interactive` | M4 done (MCP, hooks, plugins), PR open. |
-| `feat/delegation` | `feat/extensions` | M5 in progress, not pushed. |
+| `feat/measurement` | `../teh-ci-m2` | Pushed. CI green (Ubuntu, macOS, Windows). |
+| `feat/interactive` | `../teh-ci-m3` | Pushed with `243610b` (a stopped `!` command on Windows: no exit code, no hang on pipes a grandchild holds). CI green. |
+| `feat/extensions` | main checkout | Pushed with `71d353c` (Windows: secret file names are %-encoded, since `mcp:<hash>` wrote to an NTFS stream; MCP root names; `--link` uses junctions and copies a command when file symlinks are not allowed; portable file URLs in tests) and the M3 fix merged. Then `core.autocrlf=false` for teh's git clones and Windows-portable install tests. CI green. |
+| `feat/in-session-install` | `../teh-slash` | Slash commands inside a session, **unfinished: 17 uncommitted files**. Base `feat/extensions`. |
+| `feat/delegation` | `../teh-m5` | M5 complete (ADR-0007; 637 tests on macOS). Not pushed, no PR. |
+
+Next, in order:
+1. Merge #34 → #35 → #36 (merge `main` into the next branch after each).
+2. Finish `../teh-slash`: `/import-skill <GitHub link | owner/repo | tool name>` (no argument opens a picker), `/install`, `/plugin`, `/skill`, `/mcp` (add/remove/login), `/hooks`, `/reload` (applies without restarting), and a slash version of every shell subcommand: `/model`, `/models`, `/login` and `/logout chatgpt`, `/permissions`, `/trust`, `/styles` and `/output-style`, `/sessions`, `/checkpoints`, `/undo`, `/restore`; `/help` grouped. Confirmations happen inside the TUI; shell commands keep `--yes` for scripts. Then merge into `feat/extensions` and wire up `/import-settings`.
+3. Merge `feat/extensions` into `feat/delegation`; add `/agents`; let `teh skill import` import agents too (M5 added a user agent folder); open the M5 PR (base `feat/extensions`).
+4. Research log (a private doc kept by the maintainer): in experiment E11, the `csv-summary` row should read `gemma4:e4b` 0/3, `qwen2.5:14b` **3/3**, and the bullet "csv-summary also failed for both" is wrong. Its ADR intro still says "Eight ADRs…" (`docs/adr/README.md` is already right). An agent's edit was blocked by the permission check; fix by hand or with approval.
 
 When a PR merges: tick its milestone in [docs/roadmap.md](docs/roadmap.md), add a row to the research log, and delete its section below.
 
@@ -37,7 +44,8 @@ When a PR merges: tick its milestone in [docs/roadmap.md](docs/roadmap.md), add 
 - [x] MCP (ADR-0025), hooks (`http` and `prompt` hooks, `SubagentStop`; ADR-0016), plugins (`teh plugin …`; ADR-0026).
 - [ ] Research log row.
 - [ ] Count prompt-hook judge tokens in the session's usage and cost (today they are not counted).
-- [ ] Plugins, deferred in ADR-0026: `teh plugin update`, adding a marketplace once and installing by bare name, version pinning, plugin output styles, signature checks, sandboxing plugin hooks and servers, project-level `enabledPlugins`.
+- [x] Install from GitHub and imports (on `feat/extensions`, not yet in #36): `teh install owner/repo`, `teh skill install|list|update|remove|import`, `teh plugin update` and `plugin marketplace add|list|update|remove`, `teh mcp add|add-json|remove`, `teh settings import claude-code` (rules and hooks only; never `bypassPermissions`, `env` or `apiKeyHelper`).
+- [ ] Plugins, still deferred in ADR-0026: plugin output styles, signature checks, sandboxing plugin hooks and servers, project-level `enabledPlugins`.
 
 Open after M4 (recorded in ADR-0025 and ADR-0017):
 - [ ] Show full tool descriptions when a repo's MCP servers are first trusted.
@@ -46,14 +54,12 @@ Open after M4 (recorded in ADR-0025 and ADR-0017):
 - [ ] A live OAuth check against a real public MCP server.
 - [ ] The legacy SSE transport (only if someone needs it).
 
-## M5 — Delegation (ADR-0007)
-- [ ] Write ADR-0007: agent definitions, isolation, the verifier, and external backends.
-- [ ] Agent definitions from `.claude/agents/*.md` and `~/.teh/agents/` (Claude Code's frontmatter: `name`, `description`, `tools`, `model`), listed by `teh agents`.
-- [ ] A general `Task` subagent that can write, each in its own git worktree, with its diff brought back for review (ADR-0019 deferred this).
-- [ ] A model per agent through the roles in ADR-0014.
-- [ ] A verifier role that checks a subagent's or the main agent's work before it is reported as done.
-- [ ] Claude Code and Codex as delegation backends: run the user's own installed `claude` or `codex` CLI as a subprocess. Per ADR-0009, never read, copy or proxy their credentials or config folders.
-- [ ] Tests with fake providers and fake CLIs; usage doc; research log.
+## M5 — Delegation (ADR-0007; `feat/delegation`)
+- [x] Agent definitions (`~/.teh/agents`, plugins, `.teh/agents`, `.claude/agents`), `teh agents`, Task `subagent_type`, writing subagents in git worktrees with the patch applied on approval, a model per agent (`inherit`, a role or `provider:model`; Claude model-name aliases removed), the verifier role (`verify` setting), Claude Code and Codex backends that ask before starting (only a named `Task(<agent>)` rule allows one).
+- [ ] Codex backend flags and events are unverified: Codex was not installed on the dev machine. Check against a real install and record the version in ADR-0007.
+- [ ] Hand-test the TUI approval for applying a subagent's patch.
+- [ ] Ignored files (`node_modules`, `.env`) are not copied into a subagent's worktree; decide whether to offer an install step.
+- [ ] PR (base `feat/extensions`), research log row.
 
 ## Later milestones (see the roadmap)
 - [ ] **M6 Memory** (ADR-0006): files first, behind a memory tool.

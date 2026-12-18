@@ -32,6 +32,7 @@ Option 3.
    - a `chatgpt-plan` request profile that strips unsupported fields and always sends full history.
 3. **Claude Code and Codex are delegation backends, not providers.** Both are adapters behind the subagent interface: a task goes in, and a stream of events plus a final result comes out. We require the binaries to be installed by the user, we run them unmodified, and we never pass, read or proxy their credentials.
 4. **Never impersonate a first-party client.** We do not read `~/.claude/` or `~/.codex/auth.json` and do not copy client IDs, user agents or system prompts. CI includes a test that fails if engine code references those paths.
+   *Exception (2026-11-25):* commands the user runs on purpose, `teh skill import` and `teh settings import`, may read other harnesses' skill, command and agent files and the `permissions` and `hooks` of a settings file. They never read credentials, tokens, sessions or any other settings key (`env`, `apiKeyHelper`, `model`, …), they show what they will copy (every hook command, url or prompt included) and they ask first. The paths live in one table, `packages/core/src/harnesses.ts`. Nothing reads these locations on its own.
 5. **The interface is honest about who is doing the work.** The status line names the auth route ("API key", "ChatGPT plan", "via Claude Code"). A delegated run is labelled as such, because its tools, permissions and sandbox are the backend's, not ours.
 
 ## Consequences

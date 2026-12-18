@@ -21,6 +21,7 @@ import {
   DEFAULT_CLEANUP_PERIOD_DAYS,
   DEFAULT_EMBED_MODEL,
   DEFAULT_STYLE,
+  expandMcpPrompt,
   expandSkill,
   findProjectRoot,
   findSession,
@@ -74,11 +75,14 @@ import {
   VERSION,
 } from "@everything-harness/core";
 import { askTrust, type TerminalIo, TuiApp } from "@everything-harness/tui";
+import { installCommand, skillCommand } from "./install";
 import { clipboardImage, externalEditor, promptHistory, shellRunner, supportsHyperlinks } from "./interactive";
 import { login, logout } from "./login";
-import { planMcp, printMcp, startMcp } from "./mcp";
+import { mcpCommand, planMcp, splitDeferred, startMcp } from "./mcp";
 import { printHooks, printPermissions, runPermissions, SANDBOX_MODES, type SandboxMode, trust } from "./permissions";
+import { pluginCommand } from "./plugins";
 import { applyRewind, planRewind, rewind } from "./rewind";
+import { settingsCommand } from "./settings-import";
 
 export type Io = {
   out: (s: string) => void;
@@ -95,13 +99,18 @@ export type Io = {
   terminal?: () => TerminalIo;
 };
 
-export type Deps = { provider?: (name: string) => Provider };
+export type Deps = {
+  provider?: (name: string) => Provider;
+  // For `teh mcp login` in tests.
+  mcp?: { fetch?: typeof fetch; openBrowser?: (url: string) => void };
+};
 
 export const USAGE = `Usage: teh [options] [prompt]
        teh -p [options] [prompt]
        teh models | teh login chatgpt | teh logout chatgpt
        teh rewind [point] | teh undo | teh sessions | teh checkpoints | teh restore <id>
-       teh skills | teh styles | teh hooks | teh mcp | teh permissions | teh trust
+       teh install <source> | teh skills | teh skill | teh styles | teh hooks | teh mcp | teh plugin
+       teh permissions | teh trust
 
 Start the interactive terminal UI (full screen), optionally with a first prompt. With -p, run
 one prompt headlessly and print the result; the prompt can also be piped on stdin.
@@ -142,7 +151,10 @@ Options:
                                 before it starts (or set TEH_SKILL_ROUTER). Uses nomic-embed-text
                                 (TEH_SKILL_ROUTER_EMBED_MODEL) and, for confirm, a small model
                                 set with TEH_SKILL_ROUTER_MODEL, e.g. ollama:qwen2.5:0.5b
-  -y, --yes                     Restore without asking (rewind, undo, restore)
+  -y, --yes                     Go ahead without asking (rewind, undo, restore, install, update, import)
+  --project                     install: put skills or MCP servers in this project (.teh/skills, .mcp.json)
+  --force                       install/import/mcp add: replace something that is already there
+  --all                         install a whole marketplace, update everything, import from every tool
   -v, --version                 Print the version
   -h, --help                    Show this help
 
@@ -156,10 +168,36 @@ Commands:
       --code-only               Restore files only
       --conversation-only       Restore the conversation only
       --session <id>            Rewind another session (see \`teh sessions\`)
+  install <source>              Install from GitHub or a folder: a plugin, a marketplace, skills or an MCP
+                                server, whichever it holds. <source> is owner/repo, owner/repo/path,
+                                owner/repo#ref, a github.com or other git URL, or a folder (set
+                                TEH_GITHUB_BASE to clone owner/repo from somewhere else). Shows what
+                                it will install, including every command that would run, then asks (or --yes)
   skills                        List skills and commands; run one with teh -p "/name args"
+  skill install <source>        Install skills (folders with SKILL.md) from a repo or folder
+  skill list|update [name]|remove <name>
+                                Skills installed by teh: where from, update from the source, remove
+  skill import [tool…]          Copy your skills and commands from other tools (claude-code, codex,
+                                opencode, kilo-code, gemini-cli, cursor, agents). --list shows what
+                                is there; --link links instead of copying; reads only those files
+  settings import [tool]        Copy permission rules and hooks from Claude Code's ~/.claude/settings.json
+                                into ~/.teh/settings.json. Shows each rule and hook (hooks are code), then
+                                asks (or --yes); --list only shows. Nothing else in that file is copied
   styles                        List output styles (--output-style <name>)
   hooks                         List hook commands from settings (Claude Code's "hooks" format)
   mcp                           Start the configured MCP servers and list their tools
+  mcp add <name> <cmd|url>      Add an MCP server: teh mcp add [-s user|project] [-e K=V] [-H "K: v"] <name> -- npx -y <pkg>
+  mcp add-json <name> '<json>'  Add a server from its JSON; mcp remove <name> removes one
+  plugin install <source>       Install a plugin (Claude Code's layout): owner/repo[#ref], a folder, a
+                                git URL, a bare name from an added marketplace, or name@marketplace;
+                                shows what it contains first, then asks (or --yes)
+  plugin update [name|--all]    Fetch the plugin again from where it came from; asks again if a hook
+                                or MCP command is new
+  plugin marketplace add|list|update|remove
+                                Keep a list of marketplaces so plugins install by bare name
+  plugin list|enable|disable|remove [name]
+                                Manage installed plugins; their skills, commands, hooks and MCP
+                                servers load like your own
   sessions                      List this project's sessions, newest first
   sessions rm <id>              Delete a session and its cached view (its checkpoints stay)
   checkpoints                   List file snapshots taken before each run changed anything
@@ -204,10 +242,32 @@ export async function run(argv: string[], io: Io, deps: Deps = {}): Promise<numb
   if (positionals[0] === "checkpoints") return listCheckpoints(io);
   if (positionals[0] === "sessions" && positionals[1] === "rm") return removeSession(io, positionals[2]);
   if (positionals[0] === "sessions") return printSessions(io);
-  if (positionals[0] === "skills") return printSkills(io);
+  if (positionals[0] === "skills" && positionals.length === 1) return printSkills(io);
+  const installFlags = {
+    yes: v.yes ?? false,
+    project: v.project ?? false,
+    force: v.force ?? false,
+    all: v.all ?? false,
+    list: v.list ?? false,
+    link: v.link ?? false,
+  };
+  if (positionals[0] === "install") return installCommand(io, positionals[1], installFlags);
+  if (positionals[0] === "skill" || positionals[0] === "skills")
+    return skillCommand(io, positionals.slice(1), installFlags);
+  if (positionals[0] === "settings")
+    return settingsCommand(io, positionals.slice(1), { yes: installFlags.yes, list: installFlags.list });
   if (positionals[0] === "styles") return printStyles(io);
   if (positionals[0] === "hooks") return printHooks(io, userHome(io));
-  if (positionals[0] === "mcp") return printMcp(io, v["mcp-config"] ?? [], v["strict-mcp-config"] ?? false);
+  if (positionals[0] === "mcp")
+    return mcpCommand(io, positionals.slice(1), v["mcp-config"] ?? [], v["strict-mcp-config"] ?? false, deps.mcp, {
+      ...(v.scope ? { scope: v.scope } : {}),
+      ...(v.transport ? { transport: v.transport } : {}),
+      env: v.env ?? [],
+      header: v.header ?? [],
+      force: v.force ?? false,
+    });
+  if (positionals[0] === "plugin" || positionals[0] === "plugins")
+    return pluginCommand(io, positionals.slice(1), { yes: v.yes ?? false, all: v.all ?? false });
   if (positionals[0] === "trust") return trust(io, v.revoke ?? false, userHome(io));
   const sandboxMode = (v.sandbox ?? io.env.TEH_SANDBOX) as SandboxMode | undefined;
   if (sandboxMode !== undefined && !SANDBOX_MODES.includes(sandboxMode))
@@ -324,7 +384,9 @@ export async function run(argv: string[], io: Io, deps: Deps = {}): Promise<numb
   let prompt = typed;
   // The interactive UI handles "/name" itself.
   const slash = interactive ? undefined : parseSlash(typed);
-  if (slash) {
+  // "/mcp__<server>__<prompt>" is an MCP prompt, expanded once the servers are up (ADR-0025).
+  const mcpSlash = slash?.name.startsWith("mcp__") ? slash : undefined;
+  if (slash && !mcpSlash) {
     const skill = skills.find((s) => s.name === slash.name && s.userInvocable);
     if (!skill) {
       const near = similarNames(slash.name, skills);
@@ -441,13 +503,66 @@ export async function run(argv: string[], io: Io, deps: Deps = {}): Promise<numb
       const scores = skillRoute.candidates.filter((c) => skillRoute.chosen.includes(c.name));
       io.err(`› skill router suggests ${scores.map((c) => `${c.name} (${c.score})`).join(", ")}\n`);
     }
-    mcp = await startMcp(io, mcpPlan.servers);
-    const tools = [...builtinTools, ...(mcp?.tools ?? [])];
+    mcp = await startMcp(io, mcpPlan.servers, perms.sandbox);
+    const toolSearch = io.env.TEH_TOOL_SEARCH ?? io.env.ENABLE_TOOL_SEARCH;
+    const split = splitDeferred(mcp?.tools ?? [], probe.contextWindow, toolSearch);
+    const tools = [...builtinTools, ...(mcp?.resourceTools ?? []), ...split.tools];
+    const conn = mcp;
+    // MCP list_changed: the servers' new tools, split the same way, before the next request.
+    const mcpTools = {
+      ...(split.deferred.length ? { deferredTools: split.deferred } : {}),
+      ...(conn
+        ? {
+            refreshTools: async () => {
+              if (!(await conn.refresh())) return undefined;
+              const next = splitDeferred(conn.tools, probe.contextWindow, toolSearch);
+              return {
+                tools: [...builtinTools, ...conn.resourceTools, ...next.tools],
+                deferredTools: next.deferred,
+              };
+            },
+          }
+        : {}),
+    };
+    if (mcpSlash) {
+      const p = mcp?.prompts.find((x) => x.name === mcpSlash.name);
+      if (!p)
+        return usageError(
+          io,
+          `no MCP prompt named /${mcpSlash.name}; \`teh mcp\` lists them${mcp?.prompts.length ? ` (${mcp.prompts.map((x) => `/${x.name}`).join(", ")})` : ""}`,
+        );
+      prompt = await expandMcpPrompt(p, mcpSlash.args);
+    }
     const session = new SessionLog(home, dir, undefined, resumed);
     const store = new CheckpointStore(home, root);
     const denied: Denied[] = [];
     const text = textOutput(io, denied);
     const checkpoint = { taken: false };
+    // Prompt hooks (ADR-0016): a one-shot, tool-less call on the fast model (the explore model,
+    // ADR-0014), else the session's own; a hook's own `model` wins.
+    const judge = async (ask: string, hookModel: string | undefined, signal: AbortSignal) => {
+      const target = hookModel
+        ? (() => {
+            const r = parseModelRef(hookModel);
+            return { provider: makeProvider(r.provider), model: r.model };
+          })()
+        : (explore ?? { provider, model: ref.model });
+      let reply = "";
+      for await (const ev of target.provider.stream(
+        {
+          model: target.model,
+          system: "You check an event against a rule for a coding agent. Follow the answer format exactly.",
+          items: [{ kind: "text", role: "user", text: ask }],
+          tools: [],
+          temperature: 0,
+          maxOutputTokens: 400,
+        },
+        signal,
+      )) {
+        if (ev.type === "text_delta") reply += ev.text;
+      }
+      return reply;
+    };
     const hooks = new HookRunner({
       config: perms.hooks,
       cwd: io.cwd,
@@ -455,6 +570,7 @@ export async function run(argv: string[], io: Io, deps: Deps = {}): Promise<numb
       sessionId: session.id,
       transcriptPath: session.path,
       env: io.env,
+      judge,
     });
     if (term) {
       const hooksFor = (s: SessionLog) =>
@@ -465,6 +581,7 @@ export async function run(argv: string[], io: Io, deps: Deps = {}): Promise<numb
           sessionId: s.id,
           transcriptPath: s.path,
           env: io.env,
+          judge,
         });
       const editExternal = externalEditor(io.env);
       const app: TuiApp = new TuiApp({
@@ -532,6 +649,7 @@ export async function run(argv: string[], io: Io, deps: Deps = {}): Promise<numb
           model: ref.model,
           cwd: io.cwd,
           tools,
+          ...mcpTools,
           ...(mcp?.instructions.length ? { mcpInstructions: mcp.instructions } : {}),
           permissions: perms.config,
           ...(perms.sandbox ? { sandbox: perms.sandbox } : {}),
@@ -571,6 +689,15 @@ export async function run(argv: string[], io: Io, deps: Deps = {}): Promise<numb
         checkpoint: async ({ first, title }, p) =>
           (await store.snapshot(first ? "turn" : "step", app.currentSession.id, first ? p : title)).sha,
         promptHistory: promptHistory(home, dir),
+        ...(mcp?.prompts.length
+          ? {
+              mcpPrompts: mcp.prompts.map((p) => ({
+                name: p.name,
+                description: p.def.description ?? p.def.title ?? `${p.server} prompt`,
+                expand: (args: string) => expandMcpPrompt(p, args),
+              })),
+            }
+          : {}),
         listFiles: () => {
           const git = Bun.spawnSync(["git", "ls-files", "-co", "--exclude-standard"], { cwd: dir, stdout: "pipe" });
           return listFiles(dir, git.exitCode === 0 ? git.stdout.toString().split("\n").filter(Boolean) : undefined);
@@ -626,6 +753,7 @@ export async function run(argv: string[], io: Io, deps: Deps = {}): Promise<numb
       prompt,
       cwd: io.cwd,
       tools,
+      ...mcpTools,
       ...(mcp?.instructions.length ? { mcpInstructions: mcp.instructions } : {}),
       permissions: perms.config,
       ...(perms.sandbox ? { sandbox: perms.sandbox } : {}),
@@ -771,6 +899,15 @@ function parse(argv: string[]) {
       "max-turns": { type: "string" },
       days: { type: "string" },
       yes: { type: "boolean", short: "y" },
+      project: { type: "boolean" },
+      force: { type: "boolean" },
+      all: { type: "boolean" },
+      list: { type: "boolean" },
+      link: { type: "boolean" },
+      scope: { type: "string", short: "s" },
+      transport: { type: "string" },
+      env: { type: "string", short: "e", multiple: true },
+      header: { type: "string", short: "H", multiple: true },
       continue: { type: "boolean", short: "c" },
       resume: { type: "string", short: "r" },
       "code-only": { type: "boolean" },
@@ -1125,7 +1262,7 @@ function printSkills(io: Io): number {
   const { skills, problems } = loadSkills(tehHome(io.env), root, userHome(io));
   if (skills.length === 0 && problems.length === 0) {
     io.out(
-      "No skills or commands found.\nAdd one at ~/.teh/skills/<name>/SKILL.md or .claude/skills/<name>/SKILL.md (Claude Code skills work as they are).\n",
+      "No skills or commands found.\nAdd one at ~/.teh/skills/<name>/SKILL.md or .claude/skills/<name>/SKILL.md (Claude Code skills work as they are), install some with `teh skill install <owner/repo>`, or bring yours from another tool with `teh skill import --list`.\n",
     );
     return 0;
   }
@@ -1135,7 +1272,7 @@ function printSkills(io: Io): number {
     const usage = s.argumentHint ? `/${s.name} ${s.argumentHint}` : `/${s.name}`;
     const desc = s.description.replace(/\s+/g, " ");
     io.out(
-      `  ${usage.padEnd(28)} ${`${s.source} ${how}`.padEnd(24)} ${desc.length > 70 ? `${desc.slice(0, 69)}…` : desc}\n`,
+      `  ${usage.padEnd(28)} ${`${s.plugin ? `plugin ${s.plugin}` : s.source} ${how}`.padEnd(24)} ${desc.length > 70 ? `${desc.slice(0, 69)}…` : desc}\n`,
     );
   }
   for (const p of problems) io.out(`  skipped ${p.path}: ${p.message}\n`);

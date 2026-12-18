@@ -508,6 +508,9 @@ test("engine code never references first-party credential files", () => {
   for (const file of files.filter((f) => !f.endsWith("sandbox.ts"))) {
     const text = readFileSync(file, "utf8");
     expect(text.includes(".credentials.json")).toBe(false);
-    expect(/codex\/auth\.json|\.codex/.test(text)).toBe(false);
+    expect(/codex\/auth\.json/.test(text)).toBe(false);
+    // The one place that names another harness's folder is `teh skill import`'s table (ADR-0009):
+    // it lists skill, command and agent folders only.
+    if (!file.endsWith("harnesses.ts")) expect(/\.codex/.test(text)).toBe(false);
   }
 });

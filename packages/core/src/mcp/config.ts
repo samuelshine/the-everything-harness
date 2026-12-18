@@ -2,8 +2,8 @@
 //   {"mcpServers": {"name": {"command": "npx", "args": [...], "env": {...}}}}
 //   {"mcpServers": {"name": {"type": "http", "url": "https://…", "headers": {...}}}}
 // Strings may use ${VAR} and ${VAR:-default}, expanded from the environment.
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 export type McpScope = "user" | "project" | "flag";
 
@@ -16,6 +16,8 @@ export type McpServerConfig =
       command: string;
       args: string[];
       env: Record<string, string>;
+      // Run inside the OS sandbox (ADR-0025): writes limited to the workspace and caches.
+      sandbox?: boolean;
     }
   | {
       name: string;
@@ -24,6 +26,8 @@ export type McpServerConfig =
       transport: "http";
       url: string;
       headers: Record<string, string>;
+      // A client registered by hand, for servers without dynamic registration (ADR-0025).
+      oauth?: { clientId: string; clientSecret?: string; scope?: string };
     };
 
 export type McpConfigResult = { servers: McpServerConfig[]; problems: { path: string; message: string }[] };
@@ -102,6 +106,7 @@ export function parseMcpServers(
         command: x(v.command),
         args: ((v.args as string[] | undefined) ?? []).map(x),
         env: serverEnv,
+        ...(v.sandbox === true ? { sandbox: true } : {}),
       });
     } else if (type === "http" || type === "streamable-http") {
       if (typeof v.url !== "string" || !/^https?:\/\//.test(v.url)) {
@@ -110,7 +115,17 @@ export function parseMcpServers(
       }
       const headers = strMap(v.headers, "headers");
       if (!headers) continue;
-      servers.push({ name, scope, source, transport: "http", url: x(v.url), headers });
+      const o = v.oauth as { clientId?: unknown; clientSecret?: unknown; scope?: unknown } | undefined;
+      const oauth =
+        o && typeof o.clientId === "string"
+          ? {
+              clientId: x(o.clientId),
+              ...(typeof o.clientSecret === "string" ? { clientSecret: x(o.clientSecret) } : {}),
+              ...(typeof o.scope === "string" ? { scope: o.scope } : {}),
+            }
+          : undefined;
+      if (o && !oauth) problem(`server "${name}": "oauth" needs a "clientId"`);
+      servers.push({ name, scope, source, transport: "http", url: x(v.url), headers, ...(oauth ? { oauth } : {}) });
     } else {
       problem(
         type === "sse"
@@ -132,16 +147,19 @@ export function mcpConfigFiles(tehHome: string, projectRoot: string): { scope: M
   ];
 }
 
-// User servers, then project servers, then --mcp-config (a file path or inline JSON).
-// On a name clash the later one wins, as with Claude Code's scopes; flags beat files.
+// Plugin servers (ADR-0026), then user servers, then project servers, then --mcp-config (a
+// file path or inline JSON). On a name clash the later one wins, as with Claude Code's
+// scopes; flags beat files.
 export function loadMcpConfig(opts: {
   tehHome: string;
   projectRoot: string;
   cwd: string;
   env: Record<string, string | undefined>;
   flags?: string[];
+  // Servers from enabled plugins, already parsed (loadPlugins).
+  plugin?: McpServerConfig[];
 }): McpConfigResult {
-  const all: McpConfigResult = { servers: [], problems: [] };
+  const all: McpConfigResult = { servers: [...(opts.plugin ?? [])], problems: [] };
   const add = (raw: unknown, scope: McpScope, source: string) => {
     const r = parseMcpServers(raw, scope, source, opts.env);
     all.problems.push(...r.problems);
@@ -173,4 +191,67 @@ export function loadMcpConfig(opts: {
     }
   }
   return all;
+}
+
+// --- Editing the config files (`teh mcp add`, `teh install`) ----------------------------------------------
+
+export const MCP_NAME = NAME;
+
+// The file a scope's servers are written to: ~/.teh/mcp.json, or .mcp.json in the project.
+export const mcpFileFor = (scope: "user" | "project", tehHome: string, projectRoot: string) =>
+  scope === "user" ? join(tehHome, "mcp.json") : join(projectRoot, ".mcp.json");
+
+export class McpConfigError extends Error {}
+
+// The file's JSON (every key kept) and its server map. A missing file is an empty one.
+export function readMcpFile(path: string): { data: Record<string, unknown>; servers: Record<string, unknown> } {
+  if (!existsSync(path)) return { data: {}, servers: {} };
+  let data: unknown;
+  try {
+    data = JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    throw new McpConfigError(`${path} is not valid JSON: ${(e as Error).message}`);
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data))
+    throw new McpConfigError(`${path} must hold a JSON object`);
+  const block = (data as { mcpServers?: unknown }).mcpServers;
+  if (block !== undefined && (!block || typeof block !== "object" || Array.isArray(block)))
+    throw new McpConfigError(`${path}: "mcpServers" must be an object`);
+  return { data: data as Record<string, unknown>, servers: { ...((block as Record<string, unknown>) ?? {}) } };
+}
+
+function writeMcpFile(path: string, data: Record<string, unknown>, servers: Record<string, unknown>) {
+  mkdirSync(dirname(path), { recursive: true });
+  // May hold tokens in headers or env, so not world-readable.
+  writeFileSync(path, `${JSON.stringify({ ...data, mcpServers: servers }, null, 2)}\n`, { mode: 0o600 });
+}
+
+// Adds servers (raw .mcp.json entries). Names already there are kept unless `force`.
+export function addMcpServers(
+  path: string,
+  entries: Record<string, unknown>,
+  force = false,
+): { added: string[]; conflicts: string[] } {
+  const { data, servers } = readMcpFile(path);
+  const conflicts = Object.keys(entries).filter((n) => n in servers);
+  if (conflicts.length && !force) return { added: [], conflicts };
+  Object.assign(servers, entries);
+  writeMcpFile(path, data, servers);
+  return { added: Object.keys(entries), conflicts };
+}
+
+export function removeMcpServer(path: string, name: string): boolean {
+  const { data, servers } = readMcpFile(path);
+  if (!(name in servers)) return false;
+  delete servers[name];
+  writeMcpFile(path, data, servers);
+  return true;
+}
+
+export function hasMcpServer(path: string, name: string): boolean {
+  try {
+    return name in readMcpFile(path).servers;
+  } catch {
+    return false;
+  }
 }

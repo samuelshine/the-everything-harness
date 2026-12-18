@@ -46,18 +46,10 @@ MCP servers are also a supply chain [MCP-10]:
 
 **Trust.** Servers from a repo's `.mcp.json` start only after `teh trust`, like project allow rules and hooks. User and flag servers always start. `teh mcp` starts every server, lists its tools, and shows which servers wait for trust.
 
+**Managing servers (2026-11-25).** `teh mcp add [--scope user|project] [--transport stdio|http] [-e KEY=VALUE]… [-H "Name: value"]… <name> <command-or-url> [-- args…]`, `teh mcp add-json <name> '<json>'` and `teh mcp remove <name> [--scope]` edit teh's own files, in Claude Code's argument style: `user` is `~/.teh/mcp.json` (written owner-only, since it can hold tokens), `project` is `.mcp.json`, which still needs `teh trust` to start. A URL means HTTP, anything else stdio. An existing name is not replaced without `--force`. `teh install <owner/repo>` can also add the `mcpServers` of a repo's `.mcp.json` the same way, after showing every command and asking, but a repo's relative file paths are not copied, so most servers are better added as `npx` or `uvx` commands with `teh mcp add`.
+
 ## Consequences
 - **Existing setups work:** a Claude Code user's `.mcp.json`, and their `mcp__…` permission rules, work unchanged.
-- **Everything is loaded up front.** Every tool definition is in the prompt from the first turn. With many servers this costs context. Deferred loading with a tool-search tool [MCP-04] is the planned follow-up, triggered by a token threshold.
-- **Not yet supported:**
-  - OAuth sign-in for remote servers (a static `Authorization` header works);
-  - resources and prompts;
-  - sampling, elicitation and roots;
-  - `list_changed` reloading (the flag is recorded, not acted on);
-  - images in results;
-  - the legacy SSE transport.
-- **Security follow-ups:**
-  - run stdio servers inside the OS sandbox (ADR-0003);
-  - pin a hash of each server's tool definitions and warn when they change (the "rug pull" in doc 06);
-  - show full tool descriptions when a server is first trusted.
+- **Shipped since (ADR-0025):** deferred loading with `ToolSearch`; OAuth sign-in; resources and prompts; roots; `list_changed` reloading; images in results; running stdio servers in the OS sandbox (opt-in); tool-definition fingerprints with a warning on change.
+- **Still not supported:** sampling and elicitation; the legacy SSE transport; showing full tool descriptions at `teh trust` time.
 - **Windows:** `npx` and other `.cmd` launchers may need `"command": "cmd", "args": ["/c", "npx", ...]`, as in Claude Code.
