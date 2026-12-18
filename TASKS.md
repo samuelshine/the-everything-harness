@@ -6,28 +6,25 @@ The single list of what is in flight and what is left. It lives in the repo, not
 - **Decisions:** [docs/adr/](docs/adr/). A task that changes a decision updates its ADR.
 - **Format:** `- [ ]` open, `- [x]` done (delete done items once their PR is merged and noted in the roadmap), `- [~]` started and saved on a branch. Add the branch or PR on the line.
 
-*Last updated: 2026-11-25 (session stopped by the maintainer).*
+*Last updated: 2026-12-18.*
 
 ## Resume here
 
-M2–M4 are up as stacked PRs (#34 → `main`, #35 → `feat/measurement`, #36 → `feat/interactive`), but **CI fails on all three** (Windows on all; macOS on #34; Ubuntu on #35/#36). Fixes are committed locally and not pushed. M5 is finished on its branch, with no PR yet. Merge in order; after each merge, merge `main` into the next branch (no rebase or force-push).
+M2–M4 are up as stacked PRs (#34 → `main`, #35 → `feat/measurement`, #36 → `feat/interactive`). All three branches are pushed with their CI fixes; #34 is green on all three OSes. M5 is finished on its branch, with no PR yet. Merge in order; after each merge, merge `main` into the next branch (no rebase or force-push).
 
 | Branch | Worktree | State |
 |---|---|---|
-| `feat/measurement` | `../teh-ci-m2` | CI fix `8b85576` (explore TUI test waits for the run; POSIX `shell-script` eval check skipped on Windows). Not pushed. |
-| `feat/interactive` | `../teh-ci-m3` | CI fix `1a84692` (portable `!` shell and Ctrl+G editor, no `/bin/sh`; stops the process group; `@file` paths use `/`). **Not yet run through `bun run check`.** Not pushed. |
-| `feat/extensions` | main checkout | Since #36 was pushed: GitHub install (`teh install`, `teh skill install/import`, plugin update and marketplaces, `teh mcp add`), `teh settings import`, no more reading `~/.claude/` automatically, AGENTS.md rule change (`da07eb7`). 562 tests pass on macOS. Needs the M3 fixes merged in and its own Windows fixes. Not pushed. |
+| `feat/measurement` | `../teh-ci-m2` | Pushed. CI green (Ubuntu, macOS, Windows). |
+| `feat/interactive` | `../teh-ci-m3` | Pushed with `243610b` (a stopped `!` command on Windows: no exit code, no hang on pipes a grandchild holds). Watch Windows CI. |
+| `feat/extensions` | main checkout | Pushed with `71d353c` (Windows: secret file names are %-encoded, since `mcp:<hash>` wrote to an NTFS stream; MCP root names; `--link` uses junctions and copies a command when file symlinks are not allowed; portable file URLs in tests) and the M3 fix merged. 567 tests pass on macOS. Watch CI on all three OSes. |
 | `feat/in-session-install` | `../teh-slash` | Slash commands inside a session, **unfinished: 17 uncommitted files**. Base `feat/extensions`. |
 | `feat/delegation` | `../teh-m5` | M5 complete (ADR-0007; 637 tests on macOS). Not pushed, no PR. |
-| `feat/install` | `../teh-install` | Merged into `feat/extensions`; remove the worktree and branch. |
 
 Next, in order:
-1. `bun run check` in `../teh-ci-m3`; merge `feat/measurement` → `feat/interactive` → `feat/extensions`.
-2. Fix the Windows failures on `feat/extensions` (from #36 CI): MCP `roots/list` file URI (`pathToFileURL`), the MCP sandbox test (no OS sandbox on Windows), `teh mcp login` test using the real keychain (use a fake store). Check the newer install/import tests for `chmod 000`, symlinks and `/` paths on Windows.
-3. Push the three branches; watch CI on all three OSes until green.
-4. Finish `../teh-slash`: `/import-skill <GitHub link | owner/repo | tool name>` (no argument opens a picker), `/install`, `/plugin`, `/skill`, `/mcp` (add/remove/login), `/hooks`, `/reload` (applies without restarting), and a slash version of every shell subcommand: `/model`, `/models`, `/login` and `/logout chatgpt`, `/permissions`, `/trust`, `/styles` and `/output-style`, `/sessions`, `/checkpoints`, `/undo`, `/restore`; `/help` grouped. Confirmations happen inside the TUI; shell commands keep `--yes` for scripts. Then merge into `feat/extensions` and wire up `/import-settings`.
-5. Merge `feat/extensions` into `feat/delegation`; add `/agents`; let `teh skill import` import agents too (M5 added a user agent folder); open the M5 PR (base `feat/extensions`).
-6. Research log (a private doc kept by the maintainer): in experiment E11, the `csv-summary` row should read `gemma4:e4b` 0/3, `qwen2.5:14b` **3/3**, and the bullet "csv-summary also failed for both" is wrong. The ADR intro still says "Eight ADRs…". An agent's edit was blocked by the permission check; fix by hand or with approval.
+1. Get CI green on #35 and #36, then merge #34 → #35 → #36.
+2. Finish `../teh-slash`: `/import-skill <GitHub link | owner/repo | tool name>` (no argument opens a picker), `/install`, `/plugin`, `/skill`, `/mcp` (add/remove/login), `/hooks`, `/reload` (applies without restarting), and a slash version of every shell subcommand: `/model`, `/models`, `/login` and `/logout chatgpt`, `/permissions`, `/trust`, `/styles` and `/output-style`, `/sessions`, `/checkpoints`, `/undo`, `/restore`; `/help` grouped. Confirmations happen inside the TUI; shell commands keep `--yes` for scripts. Then merge into `feat/extensions` and wire up `/import-settings`.
+3. Merge `feat/extensions` into `feat/delegation`; add `/agents`; let `teh skill import` import agents too (M5 added a user agent folder); open the M5 PR (base `feat/extensions`).
+4. Research log (a private doc kept by the maintainer): in experiment E11, the `csv-summary` row should read `gemma4:e4b` 0/3, `qwen2.5:14b` **3/3**, and the bullet "csv-summary also failed for both" is wrong. Its ADR intro still says "Eight ADRs…" (`docs/adr/README.md` is already right). An agent's edit was blocked by the permission check; fix by hand or with approval.
 
 When a PR merges: tick its milestone in [docs/roadmap.md](docs/roadmap.md), add a row to the research log, and delete its section below.
 
