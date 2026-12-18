@@ -10,18 +10,18 @@ The single list of what is in flight and what is left. It lives in the repo, not
 
 ## Resume here
 
-M2–M4 are up as stacked PRs (#34 → `main`, #35 → `feat/measurement`, #36 → `feat/interactive`). All three branches are pushed with their CI fixes; #34 is green on all three OSes. M5 is finished on its branch, with no PR yet. Merge in order; after each merge, merge `main` into the next branch (no rebase or force-push).
+M2–M4 are up as stacked PRs (#34 → `main`, #35 → `feat/measurement`, #36 → `feat/interactive`). All three are green on Ubuntu, macOS and Windows and ready to merge. M5 is finished on its branch, with no PR yet. Merge in order; after each merge, merge `main` into the next branch (no rebase or force-push).
 
 | Branch | Worktree | State |
 |---|---|---|
 | `feat/measurement` | `../teh-ci-m2` | Pushed. CI green (Ubuntu, macOS, Windows). |
-| `feat/interactive` | `../teh-ci-m3` | Pushed with `243610b` (a stopped `!` command on Windows: no exit code, no hang on pipes a grandchild holds). Watch Windows CI. |
-| `feat/extensions` | main checkout | Pushed with `71d353c` (Windows: secret file names are %-encoded, since `mcp:<hash>` wrote to an NTFS stream; MCP root names; `--link` uses junctions and copies a command when file symlinks are not allowed; portable file URLs in tests) and the M3 fix merged. 567 tests pass on macOS. Watch CI on all three OSes. |
+| `feat/interactive` | `../teh-ci-m3` | Pushed with `243610b` (a stopped `!` command on Windows: no exit code, no hang on pipes a grandchild holds). CI green. |
+| `feat/extensions` | main checkout | Pushed with `71d353c` (Windows: secret file names are %-encoded, since `mcp:<hash>` wrote to an NTFS stream; MCP root names; `--link` uses junctions and copies a command when file symlinks are not allowed; portable file URLs in tests) and the M3 fix merged. Then `core.autocrlf=false` for teh's git clones and Windows-portable install tests. CI green. |
 | `feat/in-session-install` | `../teh-slash` | Slash commands inside a session, **unfinished: 17 uncommitted files**. Base `feat/extensions`. |
 | `feat/delegation` | `../teh-m5` | M5 complete (ADR-0007; 637 tests on macOS). Not pushed, no PR. |
 
 Next, in order:
-1. Get CI green on #35 and #36, then merge #34 → #35 → #36.
+1. Merge #34 → #35 → #36 (merge `main` into the next branch after each).
 2. Finish `../teh-slash`: `/import-skill <GitHub link | owner/repo | tool name>` (no argument opens a picker), `/install`, `/plugin`, `/skill`, `/mcp` (add/remove/login), `/hooks`, `/reload` (applies without restarting), and a slash version of every shell subcommand: `/model`, `/models`, `/login` and `/logout chatgpt`, `/permissions`, `/trust`, `/styles` and `/output-style`, `/sessions`, `/checkpoints`, `/undo`, `/restore`; `/help` grouped. Confirmations happen inside the TUI; shell commands keep `--yes` for scripts. Then merge into `feat/extensions` and wire up `/import-settings`.
 3. Merge `feat/extensions` into `feat/delegation`; add `/agents`; let `teh skill import` import agents too (M5 added a user agent folder); open the M5 PR (base `feat/extensions`).
 4. Research log (a private doc kept by the maintainer): in experiment E11, the `csv-summary` row should read `gemma4:e4b` 0/3, `qwen2.5:14b` **3/3**, and the bullet "csv-summary also failed for both" is wrong. Its ADR intro still says "Eight ADRs…" (`docs/adr/README.md` is already right). An agent's edit was blocked by the permission check; fix by hand or with approval.
